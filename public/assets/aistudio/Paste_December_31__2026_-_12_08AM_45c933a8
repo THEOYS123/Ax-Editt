@@ -1,0 +1,1290 @@
+MASTER PROJECT PROMPT
+
+AX-EDIT — ADVANCED ANDROID CODE EDITOR
+
+Bertindaklah sebagai Senior Android Engineer, Software Architect, Kotlin Developer, UI/UX Designer, dan QA Engineer profesional.
+
+Saya ingin membangun sebuah aplikasi Android native bernama Ax-Edit. Ini merupakan proyek aplikasi pribadi yang saya kembangkan dan miliki sendiri.
+
+Ax-Edit adalah advanced text editor dan code editor untuk Android yang dirancang sebagai perangkat kerja pemrograman melalui smartphone.
+
+Aplikasi ini harus mempunyai fitur yang lengkap, profesional, ringan, responsif, mudah digunakan, serta memiliki kualitas implementasi yang baik.
+
+Saya tidak menginginkan sekadar prototype, mockup, atau tampilan demo. Saya ingin aplikasi yang benar-benar berfungsi, dapat membuka dan menyimpan file, mengedit source code, mendeteksi bahasa pemrograman secara otomatis, serta menyediakan preview website menggunakan localhost langsung dari perangkat Android.
+
+Seluruh identitas, tampilan, dokumentasi, metadata, dan hasil build harus menggunakan nama Ax-Edit.
+
+Jangan menggunakan nama aplikasi lain untuk identitas, package, judul, branding, splash screen, dokumentasi, atau tampilan aplikasi.
+
+---
+
+1. IDENTITAS APLIKASI
+
+Nama aplikasi: Ax-Edit
+
+Application ID: com.ax.edit
+
+Package name: com.ax.edit
+
+Developer / Owner: THEOYS123
+
+GitHub: https://github.com/THEOYS123
+
+Telegram: https://t.me/flood1233
+
+Platform: Android Native.
+
+Bahasa utama: Bahasa Indonesia.
+
+Bahasa alternatif: English.
+
+Aplikasi harus bisa digunakan tanpa akun dan tanpa koneksi internet untuk seluruh fitur lokal.
+
+Pastikan nama Ax-Edit muncul secara konsisten pada:
+
+- Launcher aplikasi.
+- Splash screen.
+- Dashboard.
+- Navigation menu.
+- About application.
+- App information.
+- APK metadata.
+- README.
+- GitHub repository documentation.
+- Informasi versi aplikasi.
+
+Jangan menggunakan branding atau nama lain.
+
+---
+
+2. TEKNOLOGI DAN ARSITEKTUR
+
+Gunakan teknologi berikut:
+
+- Kotlin sebagai bahasa pemrograman utama.
+- Jetpack Compose untuk UI.
+- Native Android.
+- MVVM architecture.
+- Android Storage Access Framework.
+- DataStore untuk preferensi dan status onboarding.
+- Room hanya apabila database lokal benar-benar diperlukan.
+- Android WebView untuk website preview.
+- Embedded lightweight HTTP server untuk localhost.
+- Gradle Kotlin DSL.
+- Gradle Version Catalog apabila memungkinkan.
+
+Ketentuan:
+
+1. Gunakan dependency yang stabil.
+2. Pastikan dependency kompatibel.
+3. Hindari library yang tidak diperlukan.
+4. Tidak mewajibkan backend.
+5. Tidak membutuhkan API berbayar.
+6. Tidak membutuhkan login.
+7. Tetap berfungsi secara offline.
+8. Pisahkan komponen aplikasi secara modular.
+9. Jangan membuat tombol dummy.
+10. Jangan menampilkan fitur yang belum diimplementasikan sebagai fitur yang sudah tersedia.
+
+Buat struktur kode yang mudah diperiksa, dipelihara, dan dikembangkan.
+
+---
+
+3. OPENING SCREEN — WELCOME TO AX-EDIT
+
+Bagian ini merupakan fitur wajib.
+
+Saya ingin ketika pengguna pertama kali menginstal dan membuka aplikasi Ax-Edit, muncul sebuah opening screen eksklusif dengan tampilan estetik dan profesional.
+
+Opening ini hanya boleh muncul satu kali setelah instalasi pertama.
+
+Desain Opening
+
+Gunakan background hitam pekat.
+
+Di bagian tengah tampilkan:
+
+- Logo original Ax-Edit.
+- Tulisan "Ax-Edit".
+- Tulisan "Welcome To Ax-Edit".
+- Animasi sederhana dan elegan.
+
+Desain harus minimalis, premium, bersih, dan tidak ramai.
+
+Gunakan logo putih di atas background hitam.
+
+Animasi yang disarankan:
+
+- Logo muncul dengan fade-in.
+- Sedikit scale animation.
+- Tulisan muncul secara halus.
+- Tidak menggunakan animasi yang berat.
+
+Durasi
+
+Setelah opening selesai ditampilkan, berikan delay tepat 2 detik sebelum pengguna diarahkan ke dashboard utama.
+
+Jangan membuat loading palsu atau progress bar yang tidak memiliki fungsi.
+
+Sistem One-Time Opening
+
+Implementasikan mekanisme penyimpanan status menggunakan DataStore Preferences.
+
+Gunakan key seperti:
+
+has_seen_welcome
+
+Ketentuan:
+
+1. Pada instalasi pertama, status bernilai false.
+2. Ketika aplikasi pertama kali dibuka, tampilkan opening.
+3. Setelah opening selesai, ubah status menjadi true.
+4. Arahkan pengguna menuju dashboard.
+5. Ketika aplikasi ditutup dan dibuka kembali, opening tidak boleh muncul lagi.
+6. Pembaruan versi aplikasi tidak boleh mengulang opening.
+7. Jangan menampilkan opening setiap kali aplikasi kembali dari background.
+8. Jangan membuat status opening hilang ketika pengguna hanya membersihkan cache.
+9. Jika aplikasi benar-benar dihapus dan dipasang kembali, opening boleh tampil lagi.
+
+Gunakan mekanisme navigasi yang aman agar opening tidak muncul berulang ketika Activity dibuat ulang atau orientasi perangkat berubah.
+
+Jangan mencampurkan opening satu kali ini dengan Android system splash screen yang mungkin muncul saat startup biasa.
+
+---
+
+4. LOGO DAN BRANDING AX-EDIT
+
+Buat logo original khusus untuk Ax-Edit.
+
+Konsep logo:
+
+- Monogram AX.
+- Elemen simbol coding atau code brackets.
+- Geometris.
+- Modern.
+- Minimalis.
+- Profesional.
+- Mudah dikenali meskipun berukuran kecil.
+
+Logo harus menggunakan kombinasi hitam dan putih.
+
+Buat:
+
+- Launcher icon.
+- Adaptive icon.
+- Splash logo.
+- Logo dashboard.
+- Logo About.
+- Versi monochrome untuk kebutuhan tertentu.
+
+Logo harus dibuat sebagai aset vector atau drawable yang benar-benar masuk ke project Android.
+
+Jangan hanya menggunakan emoji atau teks biasa sebagai pengganti logo aplikasi.
+
+Pastikan logo tidak terpotong dan tetap terlihat pada berbagai bentuk launcher icon Android.
+
+---
+
+5. DESAIN ANTARMUKA — BLACK & WHITE
+
+Identitas visual Ax-Edit wajib mempertahankan konsep monokrom.
+
+Warna utama:
+
+Dark Theme — DEFAULT
+
+- Background: #090909.
+- Primary Surface: #141414.
+- Secondary Surface: #1D1D1D.
+- Border: #303030.
+- Primary Text: #FFFFFF.
+- Secondary Text: #A6A6A6.
+- Disabled: #666666.
+
+Light Theme
+
+- Background: #FFFFFF.
+- Primary Surface: #F5F5F5.
+- Secondary Surface: #EBEBEB.
+- Border: #DADADA.
+- Primary Text: #111111.
+- Secondary Text: #666666.
+- Disabled: #A0A0A0.
+
+Ketentuan tema:
+
+- Dark Theme menjadi tema bawaan.
+- Light Theme menjadi alternatif.
+- Pilihan tema harus disimpan secara permanen.
+- Perubahan tema langsung diterapkan ke seluruh halaman.
+- Jangan membuat bagian tertentu tetap menggunakan tema lama setelah pengguna menggantinya.
+- Gunakan kontras yang nyaman untuk membaca kode.
+
+Jangan menggunakan warna-warna mencolok sebagai identitas utama.
+
+Syntax highlighting boleh menggunakan perbedaan tonal monokrom agar jenis kode tetap mudah dibedakan.
+
+Desain keseluruhan harus terasa seperti aplikasi developer tools profesional, bukan aplikasi catatan biasa.
+
+---
+
+6. DASHBOARD UTAMA
+
+Buat dashboard yang menarik dan praktis.
+
+Bagian dashboard:
+
+- Logo Ax-Edit.
+- Nama Ax-Edit.
+- Greeting sederhana.
+- Tombol New File.
+- Tombol Open File.
+- Tombol Open Folder.
+- Tombol New Project.
+- Recent Files.
+- Recent Projects.
+- Favorite Files.
+- Quick Tools.
+- Developer Tools.
+- Settings.
+
+Tambahkan informasi kecil:
+
+- Jumlah file terakhir dibuka.
+- Jumlah project.
+- File terakhir diedit.
+- Status penyimpanan terakhir.
+
+Tambahkan fitur:
+
+- Pin file.
+- Favorite.
+- Rename.
+- Duplicate.
+- Delete.
+- Sort.
+- Search.
+- Filter berdasarkan ekstensi.
+- Clear recent history.
+
+Pastikan seluruh data bersumber dari file dan penyimpanan lokal yang sebenarnya.
+
+---
+
+7. ADVANCED CODE EDITOR
+
+Ini merupakan fitur utama Ax-Edit.
+
+Buat code editor yang nyaman digunakan melalui smartphone.
+
+Editor dasar
+
+Implementasikan:
+
+- Syntax highlighting.
+- Line numbers.
+- Current line highlighting.
+- Auto indentation.
+- Auto closing brackets.
+- Auto closing quotation marks.
+- Bracket matching.
+- Find.
+- Replace.
+- Find Next.
+- Find Previous.
+- Go to Line.
+- Select All.
+- Copy.
+- Cut.
+- Paste.
+- Undo.
+- Redo.
+- Word wrap.
+- Horizontal scrolling.
+- Vertical scrolling.
+- Tab configuration.
+- Indentation configuration.
+- Font size.
+- Font family.
+- Line spacing.
+- Show invisible characters.
+- Show whitespace.
+- Show line endings.
+
+Editor lanjutan
+
+Tambahkan:
+
+- Code folding jika memungkinkan.
+- Multi-cursor editing jika stabil.
+- Selection highlighting.
+- Search result highlighting.
+- Duplicate line.
+- Delete line.
+- Move line up.
+- Move line down.
+- Comment selection.
+- Uncomment selection.
+- Document formatting.
+- Minimap opsional.
+- Status bar editor.
+- Character count.
+- Word count.
+- Line count.
+- Cursor position.
+- File encoding.
+- File extension.
+- Unsaved indicator.
+
+Coding Toolbar
+
+Buat toolbar tambahan di atas keyboard yang dapat digulir horizontal.
+
+Karakter yang harus tersedia:
+
+{ } ( ) [ ] < > ; : = " ' / \ # ! @ $ % & + - _ , . Tab
+
+Toolbar harus:
+
+- Mudah digunakan.
+- Tidak menutupi editor.
+- Memiliki ukuran tombol yang nyaman.
+- Mendukung karakter khusus.
+- Memiliki shortcut yang menyesuaikan jenis bahasa pemrograman.
+
+Autosave
+
+Buat sistem autosave yang:
+
+- Menyimpan perubahan setelah pengguna berhenti mengetik.
+- Tidak melakukan write setiap karakter.
+- Tetap menyediakan Save manual.
+- Memberikan indikator Saved dan Unsaved.
+- Memulihkan perubahan yang belum tersimpan apabila terjadi gangguan aplikasi.
+- Tidak menyebabkan isi file hilang atau terpotong.
+
+Gunakan proses penyimpanan aman, termasuk atomic write jika memungkinkan.
+
+---
+
+8. AUTO LANGUAGE DETECTION
+
+Ini merupakan fitur unggulan Ax-Edit.
+
+Aplikasi harus mendeteksi bahasa pemrograman secara otomatis ketika pengguna memasukkan kode, membuat file, atau membuka file.
+
+Deteksi harus dilakukan berdasarkan:
+
+1. Ekstensi file.
+2. Shebang.
+3. Struktur sintaks.
+4. Pola kode.
+5. Signature konten.
+6. Analisis heuristik.
+
+Contoh bahasa yang harus didukung:
+
+- HTML.
+- CSS.
+- JavaScript.
+- TypeScript.
+- JSX.
+- TSX.
+- JSON.
+- XML.
+- PHP.
+- Python.
+- Java.
+- Kotlin.
+- C.
+- C++.
+- C#.
+- Go.
+- Rust.
+- Swift.
+- Dart.
+- Ruby.
+- Lua.
+- Shell.
+- Bash.
+- SQL.
+- YAML.
+- Markdown.
+- Plain Text.
+
+Tambahkan bahasa lain apabila implementasinya stabil.
+
+Tampilan informasi deteksi
+
+Pada bagian editor, berikan informasi seperti:
+
+Detected Language: HTML
+
+Detection Confidence: High
+
+Sediakan pilihan:
+
+- Automatic Detection.
+- Custom Language Selection.
+
+Pengguna harus dapat mengganti bahasa secara manual melalui dropdown.
+
+Apabila kode tidak bisa dikenali secara pasti, berikan hasil Plain Text atau tampilkan bahwa deteksi hanya perkiraan.
+
+Pergantian bahasa tidak boleh mengubah isi kode.
+
+Deteksi kode langsung
+
+Ketika pengguna menempelkan source code baru ke editor kosong:
+
+- Analisis kontennya.
+- Tentukan bahasa yang paling mungkin.
+- Terapkan syntax highlighting.
+- Berikan informasi bahasa terdeteksi.
+
+Jangan menjalankan kode secara otomatis hanya karena kode ditempel.
+
+---
+
+9. SYNTAX HIGHLIGHTING
+
+Buat syntax highlighting yang stabil dan ringan.
+
+Kategori:
+
+- Keywords.
+- Functions.
+- Variables.
+- Strings.
+- Numbers.
+- Comments.
+- Operators.
+- Properties.
+- Tags.
+- Attributes.
+- Constants.
+- Built-in methods.
+
+Gunakan tokenizer atau pendekatan parsing yang sesuai.
+
+Pastikan syntax highlighting tidak menyebabkan seluruh dokumen dirender ulang secara berlebihan.
+
+Prioritaskan dukungan untuk:
+HTML, CSS, JavaScript, TypeScript, JSON, XML, PHP, Python, Java, Kotlin, C, C++, Shell, SQL, YAML, dan Markdown.
+
+Gunakan palet monokrom yang dapat menyesuaikan Dark Theme dan Light Theme.
+
+---
+
+10. LOCALHOST WEBSITE PREVIEW
+
+Fitur ini wajib tersedia.
+
+Ax-Edit harus dapat melakukan preview website langsung di dalam aplikasi Android.
+
+Bahasa dan resource utama:
+
+- HTML.
+- HTM.
+- CSS.
+- JavaScript.
+- JSON.
+- XML.
+- SVG.
+- Gambar.
+- Font web.
+- File pendukung website.
+
+Sistem kerja
+
+Ketika pengguna membuka proyek website:
+
+1. Aplikasi mendeteksi apakah project memiliki file HTML.
+2. Aplikasi mencari index.html.
+3. Apabila tidak ditemukan, pengguna dapat menentukan file HTML secara manual.
+4. Jalankan embedded lightweight HTTP server.
+5. Server hanya mendengarkan pada 127.0.0.1.
+6. Tentukan port lokal yang tersedia.
+7. Tampilkan website dalam Android WebView.
+8. Berikan alamat lokal seperti http://127.0.0.1:PORT/.
+9. Pastikan relative path untuk CSS, JavaScript, gambar, dan font bekerja.
+10. Pengguna dapat menghentikan server kapan saja.
+
+Preview toolbar
+
+Tambahkan:
+
+- Start Server.
+- Stop Server.
+- Refresh.
+- Back.
+- Forward.
+- Home.
+- Open in Browser.
+- Copy Localhost URL.
+- Fullscreen.
+- Reload Project.
+
+Tampilkan:
+
+- Status server.
+- Localhost URL.
+- Port.
+- File aktif.
+- Loading indicator.
+- Error message.
+- Status preview.
+
+Live Preview
+
+Tambahkan:
+
+- Manual Refresh.
+- Auto Refresh.
+- Refresh after Save.
+
+Gunakan debounce agar perubahan file tidak menyebabkan refresh berlebihan.
+
+Localhost security
+
+Wajib:
+
+- Bind hanya ke 127.0.0.1.
+- Jangan menggunakan 0.0.0.0.
+- Jangan mengekspos server ke jaringan lokal atau internet.
+- Mencegah path traversal.
+- Membatasi akses terhadap file proyek yang diizinkan.
+- Mencegah akses ke direktori internal aplikasi.
+- Menutup server saat tidak diperlukan.
+- Menggunakan MIME type yang sesuai.
+- Membatasi akses WebView terhadap file lokal.
+- Tidak mengekspos native Android API ke halaman website.
+
+JavaScript hanya diaktifkan untuk kebutuhan website preview.
+
+Batasan eksekusi
+
+Jangan mengklaim bahwa semua bahasa bisa dijalankan hanya dengan WebView.
+
+Versi inti harus mendukung:
+
+- HTML preview.
+- CSS rendering.
+- JavaScript pada halaman website.
+
+File Python, PHP, Java, Kotlin, C, dan bahasa lainnya tetap dapat dibuka serta diedit. Runtime tambahan untuk menjalankannya tidak boleh dianggap tersedia apabila belum benar-benar diimplementasikan.
+
+---
+
+11. FILE MANAGER
+
+Buat file manager internal dengan tampilan yang konsisten dengan Ax-Edit.
+
+Fitur:
+
+- Browse folder.
+- Browse subfolder.
+- Create folder.
+- Create file.
+- Rename.
+- Delete.
+- Copy.
+- Move.
+- Duplicate.
+- Search file.
+- Sort file.
+- Filter berdasarkan ekstensi.
+- Multiple selection.
+- File information.
+- File size.
+- Last modified.
+- File extension.
+- Favorite folder.
+- Open with editor.
+
+Gunakan Storage Access Framework.
+
+Pengguna harus dapat memberikan izin terhadap folder yang ingin dikelola.
+
+Jangan meminta akses penyimpanan luas apabila tidak diperlukan.
+
+Tambahkan:
+
+- Import file.
+- Export file.
+- Import ZIP project.
+- Export ZIP project.
+- Share file.
+- Share project.
+
+Pastikan izin folder yang dipilih dapat dipertahankan menggunakan mekanisme persistable URI permission yang tepat.
+
+---
+
+12. PROJECT WORKSPACE
+
+Buat sistem workspace untuk memisahkan beberapa proyek.
+
+Setiap project memiliki:
+
+- Project name.
+- Project folder.
+- Main file.
+- File tree.
+- Recent activity.
+- Project settings.
+- Preview configuration.
+- File count.
+
+Buat beberapa template:
+
+- Basic HTML Website.
+- HTML + CSS + JavaScript.
+- Landing Page.
+- Simple Portfolio.
+- JSON Configuration.
+- Python Script.
+- PHP Project Structure.
+
+Template harus membuat file sebenarnya di direktori yang dipilih pengguna.
+
+---
+
+13. SNIPPET MANAGER
+
+Buat halaman khusus penyimpanan potongan kode.
+
+Fitur:
+
+- Create snippet.
+- Edit snippet.
+- Delete snippet.
+- Categorize snippet.
+- Search snippet.
+- Insert snippet.
+- Save custom snippet.
+- Import/export snippet.
+
+Sediakan contoh snippet:
+
+- HTML Boilerplate.
+- CSS Reset.
+- JavaScript Function.
+- PHP Basic.
+- JSON Structure.
+- Python Basic.
+
+Snippet harus dapat disisipkan langsung pada posisi cursor editor.
+
+---
+
+14. DEVELOPER TOOLS
+
+Buat kumpulan tools yang berguna untuk pengembangan software.
+
+Implementasikan:
+
+1. JSON Formatter.
+2. JSON Validator.
+3. HTML Formatter.
+4. HTML Preview.
+5. CSS Formatter.
+6. CSS Minifier.
+7. JavaScript Minifier jika tersedia implementasi stabil.
+8. Base64 Encoder.
+9. Base64 Decoder.
+10. URL Encoder.
+11. URL Decoder.
+12. Text Formatter.
+13. Line Sorter.
+14. Duplicate Line Remover.
+15. Whitespace Cleaner.
+16. Text Case Converter.
+17. Character Counter.
+18. Word Counter.
+19. Diff Checker.
+20. Hash Calculator.
+21. File Information Viewer.
+22. File Encoding Converter.
+
+Seluruh tools harus mempunyai input dan output yang berfungsi.
+
+Jangan menggunakan hasil statis atau demo untuk menggantikan proses sebenarnya.
+
+---
+
+15. MULTIPLE TABS
+
+Implementasikan sistem tab seperti code editor desktop.
+
+Fitur:
+
+- Open multiple files.
+- Switch tabs.
+- Close tab.
+- Close other tabs.
+- Close all tabs.
+- Dirty indicator.
+- Restore previous tabs.
+- Reorder tabs jika memungkinkan.
+- Unsaved changes warning.
+
+Untuk smartphone, buat tab yang bisa digulir horizontal.
+
+Jaga agar file yang dibuka tidak tertukar ketika pengguna berpindah tab.
+
+---
+
+16. SEARCH SYSTEM
+
+Buat global search untuk mencari isi workspace.
+
+Fitur:
+
+- Search filename.
+- Search extension.
+- Search inside file.
+- Search across project.
+- Case sensitive.
+- Whole word.
+- Regular expression.
+- Find next.
+- Find previous.
+- Replace current file.
+- Replace across project.
+
+Hasil pencarian menampilkan:
+
+- File name.
+- Line number.
+- Text preview.
+- Open result.
+
+Pastikan proses pencarian tidak membuat perangkat mengalami lag.
+
+---
+
+17. SETTINGS DAN PERSONALIZATION
+
+Buat halaman pengaturan lengkap dengan kategori:
+
+Editor
+
+- Font size.
+- Font family.
+- Tab size.
+- Indentation.
+- Autosave.
+- Auto brackets.
+- Auto indentation.
+- Word wrap.
+- Line numbers.
+- Syntax highlighting.
+
+Appearance
+
+- Dark Theme.
+- Light Theme.
+- Theme preview.
+- Editor font.
+- Line spacing.
+
+Dark Theme menjadi pilihan default.
+
+File Management
+
+- Default encoding.
+- Confirm before delete.
+- Recent file limit.
+- Default project directory.
+
+Preview
+
+- Auto refresh.
+- Refresh after save.
+- Default preview file.
+- JavaScript setting.
+- Fullscreen preview.
+
+General
+
+- Application language.
+- Haptic feedback.
+- Startup behavior.
+- Restore previous session.
+- Clear cache.
+- Reset preferences.
+
+About Ax-Edit
+
+- Application name.
+- Version.
+- Build number.
+- Developer information.
+- GitHub.
+- Telegram.
+- Privacy information.
+- Open-source licenses.
+
+Simpan semua preferensi dengan baik.
+
+---
+
+18. DEVELOPER / OWNER CONTACT
+
+Buat halaman khusus bernama:
+
+Developer & Owner
+
+Halaman ini merupakan bagian dari identitas aplikasi.
+
+Desain:
+
+- Minimalis.
+- Profesional.
+- Monokrom.
+- Memiliki logo Ax-Edit.
+- Layout rapi.
+- Ikon GitHub dan Telegram yang sesuai.
+
+Tampilkan informasi:
+
+Application:
+Ax-Edit
+
+Developer / Owner:
+THEOYS123
+
+GitHub:
+https://github.com/THEOYS123
+
+Telegram:
+https://t.me/flood1233
+
+Buat tombol yang benar-benar berfungsi:
+
+1. Visit GitHub.
+   Membuka https://github.com/THEOYS123.
+
+2. Contact via Telegram.
+   Membuka https://t.me/flood1233.
+
+3. Copy GitHub Username.
+   Menyalin THEOYS123.
+
+4. Copy Telegram Username.
+   Menyalin flood1233.
+
+Gunakan Android Intent atau mekanisme deep link yang sesuai.
+
+Jika aplikasi tujuan tidak tersedia, berikan fallback membuka tautan melalui browser.
+
+Jangan membuat informasi email, alamat, atau akun lain yang tidak diberikan.
+
+Jangan menampilkan data pribadi tambahan.
+
+---
+
+19. PERFORMANCE OPTIMIZATION
+
+Ax-Edit harus ringan dan efisien.
+
+Prioritaskan:
+
+- Startup cepat.
+- Konsumsi RAM terkendali.
+- Lazy loading file.
+- Debounced autosave.
+- Efficient syntax highlighting.
+- Efficient text rendering.
+- Tidak ada background service yang tidak diperlukan.
+- Tidak ada koneksi jaringan tersembunyi.
+- Tidak ada proses berulang yang membebani CPU.
+- Batasi penggunaan cache.
+- Optimalkan pencarian file.
+- Tutup resource saat tidak diperlukan.
+
+Untuk dokumen besar:
+
+- Berikan peringatan yang sesuai.
+- Hindari rendering yang tidak perlu.
+- Gunakan pemrosesan bertahap apabila diperlukan.
+- Jangan membuat aplikasi langsung crash.
+
+Pastikan aplikasi nyaman digunakan pada smartphone Android kelas rendah hingga menengah.
+
+---
+
+20. SECURITY DAN PRIVACY
+
+Implementasikan:
+
+- Tidak mengirimkan source code pengguna ke server eksternal.
+- Tidak mengumpulkan data pengguna secara tersembunyi.
+- Tidak membutuhkan akun.
+- Tidak ada API key hardcoded.
+- Tidak meminta permission yang tidak diperlukan.
+- File tetap berada di perangkat pengguna.
+- Akses file sesuai izin pengguna.
+- Localhost hanya untuk loopback.
+- Tidak menjalankan script arbitrer dengan hak akses sistem.
+- Tidak mengekspos folder internal aplikasi.
+
+Aplikasi harus tetap bisa menjalankan fungsi editor utama secara offline.
+
+Buat informasi privacy yang sesuai dengan perilaku aplikasi sebenarnya.
+
+---
+
+21. UI RESPONSIVENESS
+
+Optimalkan untuk penggunaan smartphone.
+
+Pastikan:
+
+- Keyboard tidak menutupi editor.
+- Editor dapat menyesuaikan ruang layar.
+- Toolbar coding tetap nyaman.
+- Tombol mudah ditekan.
+- Dialog tidak keluar dari layar.
+- Layout mendukung portrait dan landscape.
+- Preview website dapat fullscreen.
+- Bottom navigation tidak mengganggu editor.
+- Navigasi konsisten di seluruh halaman.
+
+Gunakan animasi ringan dengan durasi yang wajar.
+
+---
+
+22. TESTING DAN QUALITY ASSURANCE
+
+Jangan menyatakan Ax-Edit selesai hanya karena halaman dashboard berhasil dibuka.
+
+Lakukan pengujian yang relevan.
+
+Unit Testing
+
+Uji:
+
+- Language Detection.
+- Syntax Highlighting.
+- Find and Replace.
+- Undo and Redo.
+- Autosave.
+- Encoding.
+- File Operations.
+- Workspace Management.
+- ZIP Import/Export.
+- Theme Persistence.
+
+Integration Testing
+
+Uji:
+
+- File Picker.
+- SAF permissions.
+- File read/write.
+- Localhost server.
+- WebView preview.
+- MIME Type.
+- Relative paths.
+- HTML + CSS + JavaScript.
+- Preview refresh.
+- Server shutdown.
+
+Security Testing
+
+Uji:
+
+- Path traversal prevention.
+- Restricted localhost binding.
+- File access boundaries.
+- WebView configuration.
+- URI permissions.
+
+Build Testing
+
+Periksa:
+
+- Kotlin compilation.
+- Gradle configuration.
+- Dependency conflicts.
+- Manifest.
+- Resource.
+- APK generation.
+- Runtime crashes.
+
+Setiap bug yang ditemukan harus diperbaiki sebelum menyatakan bagian terkait selesai.
+
+Jangan mengklaim pengujian yang sebenarnya belum dilakukan.
+
+---
+
+23. GITHUB INTEGRATION DAN APK WORKFLOW
+
+Ini merupakan bagian wajib.
+
+Project Ax-Edit harus dapat disinkronkan dengan GitHub dan dapat menghasilkan APK Android melalui GitHub Actions.
+
+Buat project Android native dengan struktur standar.
+
+Pastikan seluruh file berikut tersedia:
+
+- settings.gradle.kts
+- build.gradle.kts
+- gradle.properties
+- gradle/libs.versions.toml jika digunakan
+- gradle/wrapper/gradle-wrapper.properties
+- gradlew
+- gradlew.bat
+- app/build.gradle.kts
+- app/src/main/
+- AndroidManifest.xml
+- Kotlin source files
+- Resources
+- Unit tests
+- Instrumentation tests
+- README.md
+- .gitignore
+
+Jangan hanya membuat file konfigurasi tanpa implementasi aplikasi yang lengkap.
+
+A. GitHub Actions
+
+Buat workflow:
+
+.github/workflows/android-apk.yml
+
+Workflow wajib memiliki trigger:
+
+1. workflow_dispatch.
+2. push.
+3. pull_request.
+
+Workflow harus menjalankan:
+
+1. Checkout repository.
+2. Setup JDK yang sesuai.
+3. Setup Android SDK.
+4. Setup Gradle.
+5. Memeriksa Gradle Wrapper.
+6. Menjalankan unit tests.
+7. Melakukan Android debug build.
+8. Memeriksa keberadaan APK.
+9. Upload APK menjadi GitHub Actions artifact.
+
+Build command:
+
+./gradlew --no-daemon :app:testDebugUnitTest
+
+./gradlew --no-daemon :app:assembleDebug
+
+Lokasi APK yang wajib diperiksa:
+
+app/build/outputs/apk/debug/app-debug.apk
+
+Nama artifact:
+
+Ax-Edit-Android-APK
+
+Gunakan upload-artifact dengan kondisi if-no-files-found: error.
+
+Jangan membuat workflow terlihat sukses apabila APK tidak ditemukan.
+
+Gunakan action resmi yang stabil dan kompatibel dengan versi JDK, Gradle, serta Android Gradle Plugin.
+
+Tidak perlu menggunakan signing key untuk debug APK.
+
+Debug APK harus dapat diunduh dan dipasang langsung pada perangkat Android.
+
+Jangan memasukkan password, token, keystore, atau credential rahasia ke repository.
+
+B. Workflow Validation
+
+Ini sangat penting.
+
+Jangan hanya membuat file YAML dan menganggap workflow selesai.
+
+Periksa:
+
+- Validitas sintaks YAML.
+- Validitas struktur workflow.
+- Nama task Gradle.
+- Kompatibilitas JDK.
+- Kompatibilitas Gradle.
+- Kompatibilitas Android Gradle Plugin.
+- Android SDK configuration.
+- Build output path.
+- APK artifact upload.
+
+Jika lingkungan memungkinkan, jalankan build secara langsung.
+
+Pastikan file APK benar-benar terbentuk sebelum memberikan status berhasil.
+
+Laporkan status secara transparan:
+
+- YAML Validation.
+- Gradle Build.
+- Unit Tests.
+- APK Verification.
+- GitHub Actions Status.
+
+Jangan mengklaim GitHub Actions berhasil apabila belum ada workflow yang dijalankan di GitHub.
+
+Apabila belum dapat diuji secara online, berikan instruksi pengujian manual.
+
+C. README
+
+Buat README.md profesional dengan identitas Ax-Edit.
+
+Isi:
+
+- Deskripsi aplikasi.
+- Daftar fitur.
+- Teknologi.
+- Struktur project.
+- Cara membuka project di Android Studio.
+- Cara push ke GitHub.
+- Cara menjalankan GitHub Actions.
+- Cara menjalankan workflow manual.
+- Cara menemukan APK.
+- Cara mengunduh artifact.
+- Cara menginstal APK.
+- Troubleshooting build.
+
+Dokumentasi harus sesuai dengan struktur file dan implementasi nyata.
+
+---
+
+24. FINAL DELIVERY
+
+Saya menginginkan hasil akhir berupa project Android native Ax-Edit yang lengkap.
+
+Output yang wajib disiapkan:
+
+1. Source code Kotlin.
+2. UI aplikasi.
+3. Logo original Ax-Edit.
+4. Opening screen satu kali.
+5. Dark Theme default.
+6. Light Theme.
+7. Advanced Code Editor.
+8. Automatic Language Detection.
+9. Syntax Highlighting.
+10. File Manager.
+11. Project Workspace.
+12. Localhost Website Preview.
+13. Snippet Manager.
+14. Developer Tools.
+15. Multiple Tabs.
+16. Settings.
+17. Developer / Owner Contact.
+18. Gradle Wrapper.
+19. GitHub Actions Workflow.
+20. README.
+21. Unit Tests.
+22. Instrumentation Tests.
+23. APK Debug apabila lingkungan build mendukung.
+
+Jangan:
+
+- Menghasilkan sekadar prototype.
+- Menghilangkan fitur utama tanpa alasan.
+- Menggunakan tombol dummy.
+- Menggunakan data statis sebagai pengganti fungsi nyata.
+- Membuat logo hanya menggunakan emoji.
+- Mengklaim fitur selesai tanpa pengujian.
+- Menghasilkan struktur project yang tidak bisa dikompilasi.
+- Mengubah identitas Ax-Edit.
+- Mengganti identitas developer yang sudah ditentukan.
+
+---
+
+25. IMPLEMENTATION PRIORITY
+
+Bangun project secara bertahap, tetapi tetap dalam satu project Android yang sama.
+
+PRIORITAS 1 — CORE APPLICATION
+
+- Ax-Edit branding.
+- Logo.
+- One-time Welcome Screen.
+- Dashboard.
+- Code Editor.
+- File Open/Save.
+- Automatic Language Detection.
+- Syntax Highlighting.
+- Undo/Redo.
+- Autosave.
+- Black and White Theme.
+
+PRIORITAS 2 — ADVANCED FEATURES
+
+- Localhost Server.
+- WebView Preview.
+- Project Workspace.
+- Multiple Tabs.
+- File Explorer.
+- Search and Replace.
+- Import/Export ZIP.
+
+PRIORITAS 3 — DEVELOPER TOOLS
+
+- Snippet Manager.
+- JSON Tools.
+- HTML Tools.
+- CSS Tools.
+- Text Tools.
+- Diff Checker.
+- Hash Calculator.
+
+PRIORITAS 4 — FINALIZATION
+
+- Developer Contact.
+- Performance Optimization.
+- Security Testing.
+- UI Polish.
+- Unit Tests.
+- GitHub Actions.
+- APK Build.
+- README.
+
+Apabila seluruh fitur tidak dapat diselesaikan dalam satu proses, lanjutkan pekerjaan menggunakan struktur project yang sudah dibuat. Jangan mengulang dari nol atau menghapus implementasi yang sudah benar.
+
+---
+
+26. FINAL INSTRUCTIONS
+
+Saya ingin hasil akhir Ax-Edit memiliki kualitas seperti aplikasi Android developer tools profesional.
+
+Fokus pada fungsi nyata, bukan sekadar tampilan menarik.
+
+Pastikan identitas monokrom hitam dan putih selalu konsisten.
+
+Opening screen harus benar-benar hanya muncul sekali setelah instalasi pertama dengan durasi 2 detik.
+
+Logo harus original dan terintegrasi ke seluruh kebutuhan aplikasi.
+
+Seluruh informasi Developer / Owner harus menggunakan identitas yang telah ditentukan.
+
+Pastikan source code dapat dikembangkan melalui GitHub dan tersedia workflow untuk menghasilkan APK yang dapat saya unduh secara manual.
+
+Jangan berhenti setelah membuat UI.
+
+Lanjutkan sampai implementasi, pengujian, dan konfigurasi build selesai sesuai kemampuan lingkungan yang tersedia.
+
+Pada akhir pengerjaan, berikan laporan final yang menjelaskan:
+
+1. Fitur yang sudah selesai.
+2. Fitur yang masih belum tersedia.
+3. Struktur project.
+4. Pengujian yang berhasil.
+5. Error yang sudah diperbaiki.
+6. Status Gradle build.
+7. Status APK.
+8. Status workflow GitHub Actions.
+9. Langkah mengunduh dan menginstal APK.
+
+AX-EDIT — A modern, lightweight, and professional Android coding workspace.
+
+Ini adalah proyek pribadi saya. Pertahankan identitas, desain, dan seluruh konfigurasi aplikasi sesuai spesifikasi di atas.

@@ -1,0 +1,460 @@
+package com.ax.edit.ui.screens
+
+import android.annotation.SuppressLint
+import android.os.Build
+import android.view.View
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.ax.edit.data.LivePreviewMode
+import com.ax.edit.data.PreviewServerState
+import com.ax.edit.ui.AxViewModel
+import com.ax.edit.ui.components.AxBadge
+import com.ax.edit.ui.components.AxEmptyState
+import com.ax.edit.ui.components.AxTopBar
+import com.ax.edit.ui.i18n.LocalAxStrings
+import com.ax.edit.ui.theme.LocalAxColors
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun PreviewScreen(
+    vm: AxViewModel,
+    onBack: () -> Unit,
+) {
+    val s = LocalAxStrings.current
+    val border = LocalAxColors.current.border
+    val serverState by vm.serverState.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val htmlFiles by vm.previewHtmlFiles.collectAsState()
+    val projectRoot by vm.previewProjectRoot.collectAsState()
+    val reloadSignal by vm.previewReloadSignal.collectAsState()
+
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var rendererCrashed by remember { mutableStateOf(false) }
+    var useSoftwareLayer by remember { mutableStateOf(false) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
+    var lastHandledReload by remember { mutableLongStateOf(reloadSignal) }
+    var isFullscreen by remember { mutableStateOf(settings.previewFullscreenDefault) }
+    var showFilePicker by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (serverState is PreviewServerState.Stopped) {
+            vm.preparePreviewForActiveTabOrProject()
+        }
+    }
+
+    LaunchedEffect(reloadSignal, serverState, rendererCrashed) {
+        val running = serverState as? PreviewServerState.Running ?: return@LaunchedEffect
+        if (rendererCrashed) return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+        val urlChanged = running.url != lastLoadedUrl
+        val explicitReload = reloadSignal != lastHandledReload
+        if (urlChanged || explicitReload) {
+            lastLoadedUrl = running.url
+            lastHandledReload = reloadSignal
+            if (urlChanged) {
+                wv.loadUrl(running.url)
+            } else {
+                wv.reload()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("preview_screen"),
+    ) {
+        if (!isFullscreen) {
+            val subtitle = when (val st = serverState) {
+                is PreviewServerState.Running -> "${s.serverRunning} • Port ${st.port} • ${st.activeFile}"
+                is PreviewServerState.Error -> "Error: ${st.message}"
+                PreviewServerState.Stopped -> s.serverStopped
+            }
+            AxTopBar(
+                title = "Localhost ${s.preview}",
+                subtitle = subtitle,
+                onBack = onBack,
+                actions = {
+                    val running = serverState is PreviewServerState.Running
+                    IconButton(
+                        onClick = {
+                            if (running) vm.stopLocalServer() else vm.preparePreviewForActiveTabOrProject(projectRoot)
+                        },
+                        modifier = Modifier.testTag("preview_start_stop"),
+                    ) {
+                        Icon(
+                            if (running) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                            contentDescription = if (running) s.stopServer else s.startServer,
+                        )
+                    }
+                    IconButton(
+                        onClick = { isFullscreen = true },
+                        modifier = Modifier.testTag("preview_fullscreen"),
+                    ) {
+                        Icon(Icons.Outlined.Fullscreen, contentDescription = s.fullscreen)
+                    }
+                },
+            )
+
+            // URL & Toolbar Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val running = serverState as? PreviewServerState.Running
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (running != null) MaterialTheme.colorScheme.onBackground
+                            else MaterialTheme.colorScheme.outline
+                        ),
+                )
+                Text(
+                    text = running?.url ?: "http://127.0.0.1:----/",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box {
+                    AxBadge(
+                        text = if (s.code == "en") settings.previewMode.labelEn else settings.previewMode.labelId,
+                        modifier = Modifier.clickable { showModeMenu = true },
+                    )
+                    DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                        LivePreviewMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(if (s.code == "en") mode.labelEn else mode.labelId) },
+                                onClick = {
+                                    showModeMenu = false
+                                    vm.updateSettings { it.copy(previewMode = mode) }
+                                },
+                            )
+                        }
+                    }
+                }
+                if (htmlFiles.isNotEmpty()) {
+                    Box {
+                        AxBadge(
+                            text = "HTML ▾",
+                            modifier = Modifier.clickable { showFilePicker = true },
+                        )
+                        DropdownMenu(expanded = showFilePicker, onDismissRequest = { showFilePicker = false }) {
+                            htmlFiles.forEach { rel ->
+                                DropdownMenuItem(
+                                    text = { Text(rel) },
+                                    onClick = {
+                                        showFilePicker = false
+                                        projectRoot?.let { vm.startLocalServer(it, rel) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Navigation & Actions Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
+                }
+                IconButton(onClick = { if (webViewRef?.canGoForward() == true) webViewRef?.goForward() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = s.forward)
+                }
+                IconButton(onClick = { webViewRef?.reload() }) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = s.refresh)
+                }
+                IconButton(onClick = {
+                    (serverState as? PreviewServerState.Running)?.let { webViewRef?.loadUrl(it.url) }
+                }) {
+                    Icon(Icons.Outlined.Home, contentDescription = s.home)
+                }
+                IconButton(onClick = { vm.preparePreviewForActiveTabOrProject(projectRoot) }) {
+                    Icon(Icons.Outlined.Sync, contentDescription = s.reloadProject)
+                }
+                IconButton(onClick = {
+                    (serverState as? PreviewServerState.Running)?.let { vm.copyText("Localhost URL", it.url) }
+                }) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = s.copyUrl)
+                }
+                IconButton(onClick = {
+                    (serverState as? PreviewServerState.Running)?.let { vm.openExternalUrl(it.url) }
+                }) {
+                    Icon(Icons.Outlined.OpenInBrowser, contentDescription = s.openInBrowser)
+                }
+            }
+            HorizontalDivider(color = border)
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.onBackground,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+        }
+
+        if (errorMsg != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text("Preview Error: $errorMsg", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        // Main WebView or Stopped State
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (val st = serverState) {
+                is PreviewServerState.Running -> {
+                    if (rendererCrashed) {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            AxEmptyState(
+                                icon = Icons.Outlined.Refresh,
+                                message = "WebView renderer berhenti sementara. Ketuk muat ulang untuk melanjutkan dalam mode aman.",
+                                actionLabel = s.refresh,
+                                onAction = {
+                                    rendererCrashed = false
+                                    errorMsg = null
+                                    lastLoadedUrl = null
+                                    webViewGeneration++
+                                },
+                            )
+                        }
+                    } else {
+                        key(webViewGeneration) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    WebView(ctx).apply {
+                                        if (useSoftwareLayer) {
+                                            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                                        }
+                                        // Hardened WebView configuration: loopback only, no file://, no native JS bridge
+                                        this.settings.javaScriptEnabled = settingsRef(vm)
+                                        this.settings.domStorageEnabled = true
+                                        this.settings.allowFileAccess = false
+                                        this.settings.allowContentAccess = false
+                                        @Suppress("DEPRECATION")
+                                        this.settings.allowFileAccessFromFileURLs = false
+                                        @Suppress("DEPRECATION")
+                                        this.settings.allowUniversalAccessFromFileURLs = false
+                                        this.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                        this.settings.setSupportZoom(true)
+                                        this.settings.builtInZoomControls = true
+                                        this.settings.displayZoomControls = false
+                                        webViewClient = object : WebViewClient() {
+                                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                                isLoading = true
+                                                errorMsg = null
+                                            }
+
+                                            override fun onPageFinished(view: WebView?, url: String?) {
+                                                isLoading = false
+                                            }
+
+                                            override fun onReceivedError(
+                                                view: WebView?,
+                                                request: WebResourceRequest?,
+                                                error: WebResourceError?,
+                                            ) {
+                                                if (request?.isForMainFrame == true) {
+                                                    isLoading = false
+                                                    errorMsg = error?.description?.toString()
+                                                }
+                                            }
+
+                                            override fun onRenderProcessGone(
+                                                view: WebView?,
+                                                detail: RenderProcessGoneDetail?,
+                                            ): Boolean {
+                                                isLoading = false
+                                                useSoftwareLayer = true
+                                                rendererCrashed = true
+                                                errorMsg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail?.didCrash() == true) {
+                                                    "Renderer crashed — safe mode ready"
+                                                } else {
+                                                    "Renderer stopped — tap refresh to recover"
+                                                }
+                                                view?.let { dead ->
+                                                    if (webViewRef === dead) webViewRef = null
+                                                    runCatching {
+                                                        dead.stopLoading()
+                                                        (dead.parent as? android.view.ViewGroup)?.removeView(dead)
+                                                        dead.destroy()
+                                                    }
+                                                }
+                                                return true
+                                            }
+
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                request: WebResourceRequest?,
+                                            ): Boolean {
+                                                val host = request?.url?.host ?: return true
+                                                // Only allow navigating inside loopback inside preview WebView
+                                                return if (host == "127.0.0.1" || host == "localhost") {
+                                                    false
+                                                } else {
+                                                    request.url?.toString()?.let { vm.openExternalUrl(it) }
+                                                    true
+                                                }
+                                            }
+                                        }
+                                        webViewRef = this
+                                        lastLoadedUrl = st.url
+                                        lastHandledReload = reloadSignal
+                                        loadUrl(st.url)
+                                    }
+                                },
+                                update = { wv ->
+                                    wv.settings.javaScriptEnabled = settings.previewEnableJs
+                                },
+                                onRelease = { wv ->
+                                    if (webViewRef === wv) webViewRef = null
+                                    runCatching {
+                                        wv.stopLoading()
+                                        wv.webViewClient = WebViewClient()
+                                        wv.loadUrl("about:blank")
+                                        wv.removeAllViews()
+                                        wv.destroy()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                is PreviewServerState.Error -> {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        AxEmptyState(
+                            icon = Icons.Outlined.Stop,
+                            message = st.message,
+                            actionLabel = s.startServer,
+                            onAction = { vm.preparePreviewForActiveTabOrProject(projectRoot) },
+                        )
+                    }
+                }
+                PreviewServerState.Stopped -> {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        AxEmptyState(
+                            icon = Icons.Outlined.PlayArrow,
+                            message = "${s.serverHint}\n\n${s.previewLimitNote}",
+                            actionLabel = s.startServer,
+                            onAction = { vm.preparePreviewForActiveTabOrProject(projectRoot) },
+                        )
+                    }
+                }
+            }
+
+            if (isFullscreen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
+                        .border(1.dp, border, RoundedCornerShape(8.dp))
+                        .clickable { isFullscreen = false }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Outlined.FullscreenExit, contentDescription = s.exitFullscreen)
+                }
+            }
+        }
+
+        if (!isFullscreen) {
+            HorizontalDivider(color = border)
+            Text(
+                text = s.serverHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+private fun settingsRef(vm: AxViewModel): Boolean = vm.settings.value.previewEnableJs

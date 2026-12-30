@@ -1,0 +1,1081 @@
+package com.ax.edit.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.ax.edit.data.CodeLanguage
+import com.ax.edit.data.DetectionConfidence
+import com.ax.edit.data.EditorTab
+import com.ax.edit.data.FavoriteFolder
+import com.ax.edit.data.FileBrowserEntry
+import com.ax.edit.data.FileRecord
+import com.ax.edit.data.FileSortMode
+import com.ax.edit.data.FileSource
+import com.ax.edit.data.GlobalSearchMatch
+import com.ax.edit.data.LivePreviewMode
+import com.ax.edit.data.PreviewServerState
+import com.ax.edit.data.ProjectRecord
+import com.ax.edit.data.ProjectTemplate
+import com.ax.edit.data.SnippetItem
+import com.ax.edit.data.AxSettings
+import com.ax.edit.data.WorkspaceRepository
+import com.ax.edit.engine.EditorOperations
+import com.ax.edit.engine.LanguageDetector
+import com.ax.edit.engine.TextSnapshot
+import com.ax.edit.engine.UndoRedoStack
+import com.ax.edit.server.LocalhostServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+sealed class AppStartGate {
+    data object Loading : AppStartGate()
+    data object ShowWelcome : AppStartGate()
+    data object Ready : AppStartGate()
+}
+
+data class FileBrowserState(
+    val currentPath: String,
+    val source: FileSource,
+    val treeRootUri: String? = null,
+    val breadcrumbs: List<Pair<String, String>> = emptyList(),
+    val entries: List<FileBrowserEntry> = emptyList(),
+    val searchQuery: String = "",
+    val extensionFilter: String = "ALL",
+    val sortMode: FileSortMode = FileSortMode.NAME,
+    val selectedPaths: Set<String> = emptySet(),
+    val isMultiSelect: Boolean = false,
+)
+
+class AxViewModel(application: Application) : AndroidViewModel(application) {
+
+    val repo = WorkspaceRepository(application)
+    val prefs = com.ax.edit.data.PreferencesStore(application)
+    private val server = LocalhostServer()
+
+    private val _startGate = MutableStateFlow<AppStartGate>(AppStartGate.Loading)
+    val startGate: StateFlow<AppStartGate> = _startGate.asStateFlow()
+
+    private val _settings = MutableStateFlow(AxSettings())
+    val settings: StateFlow<AxSettings> = _settings.asStateFlow()
+
+    private val _recents = MutableStateFlow<List<FileRecord>>(emptyList())
+    val recents: StateFlow<List<FileRecord>> = _recents.asStateFlow()
+
+    private val _projects = MutableStateFlow<List<ProjectRecord>>(emptyList())
+    val projects: StateFlow<List<ProjectRecord>> = _projects.asStateFlow()
+
+    private val _snippets = MutableStateFlow<List<SnippetItem>>(emptyList())
+    val snippets: StateFlow<List<SnippetItem>> = _snippets.asStateFlow()
+
+    private val _favoriteFolders = MutableStateFlow<List<FavoriteFolder>>(emptyList())
+    val favoriteFolders: StateFlow<List<FavoriteFolder>> = _favoriteFolders.asStateFlow()
+
+    private val _tabs = MutableStateFlow<List<EditorTab>>(emptyList())
+    val tabs: StateFlow<List<EditorTab>> = _tabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow<String?>(null)
+    val activeTabId: StateFlow<String?> = _activeTabId.asStateFlow()
+
+    private val _lastSaveStatus = MutableStateFlow("Siap")
+    val lastSaveStatus: StateFlow<String> = _lastSaveStatus.asStateFlow()
+
+    private val _serverState = MutableStateFlow<PreviewServerState>(PreviewServerState.Stopped)
+    val serverState: StateFlow<PreviewServerState> = _serverState.asStateFlow()
+
+    private val _previewReloadSignal = MutableStateFlow(0L)
+    val previewReloadSignal: StateFlow<Long> = _previewReloadSignal.asStateFlow()
+
+    private val _previewHtmlFiles = MutableStateFlow<List<String>>(emptyList())
+    val previewHtmlFiles: StateFlow<List<String>> = _previewHtmlFiles.asStateFlow()
+
+    private val _previewProjectRoot = MutableStateFlow<String?>(null)
+    val previewProjectRoot: StateFlow<String?> = _previewProjectRoot.asStateFlow()
+
+    private val _fileBrowser = MutableStateFlow(
+        FileBrowserState(
+            currentPath = repo.workspaceRoot.absolutePath,
+            source = FileSource.INTERNAL,
+            breadcrumbs = listOf("Workspace" to repo.workspaceRoot.absolutePath),
+        )
+    )
+    val fileBrowser: StateFlow<FileBrowserState> = _fileBrowser.asStateFlow()
+
+    private val _globalSearchResults = MutableStateFlow<List<GlobalSearchMatch>>(emptyList())
+    val globalSearchResults: StateFlow<List<GlobalSearchMatch>> = _globalSearchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _pendingNavRoute = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val pendingNavRoute: SharedFlow<String> = _pendingNavRoute.asSharedFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _undoRevision = MutableStateFlow(0)
+    val undoRevision: StateFlow<Int> = _undoRevision.asStateFlow()
+
+    private val undoStacks = mutableMapOf<String, UndoRedoStack>()
+    private var autosaveJob: Job? = null
+    private var previewDebounceJob: Job? = null
+    private var welcomeCompletedOnce = false
+
+    val activeTab: EditorTab?
+        get() {
+            val id = _activeTabId.value ?: return _tabs.value.firstOrNull()
+            return _tabs.value.firstOrNull { it.id == id } ?: _tabs.value.firstOrNull()
+        }
+
+    init {
+        viewModelScope.launch {
+            // Collect live settings
+            launch {
+                prefs.settingsFlow.collect { s ->
+                    _settings.value = s
+                }
+            }
+            // One-time welcome gate check
+            val initial = prefs.settingsFlow.first()
+            _settings.value = initial
+            _startGate.value = if (!initial.hasSeenWelcome && !welcomeCompletedOnce) {
+                AppStartGate.ShowWelcome
+            } else {
+                AppStartGate.Ready
+            }
+
+            // Load persisted workspace data off main thread
+            withContext(Dispatchers.IO) {
+                val rec = repo.loadRecents()
+                val proj = repo.loadProjects()
+                val snip = repo.loadSnippets()
+                val favs = repo.loadFavoriteFolders()
+                val entries = repo.listInternalEntries(repo.workspaceRoot)
+                _recents.value = rec
+                _projects.value = proj
+                _snippets.value = snip
+                _favoriteFolders.value = favs
+                _fileBrowser.update { it.copy(entries = entries) }
+
+                if (initial.restorePreviousSession) {
+                    val (restoredTabs, activeId) = repo.loadSessionTabs()
+                    if (restoredTabs.isNotEmpty()) {
+                        val enriched = restoredTabs.map { t ->
+                            val det = LanguageDetector.detect(t.fileName, t.content)
+                            t.copy(
+                                detectedLanguage = det.language,
+                                detectionConfidence = det.confidence,
+                            )
+                        }
+                        _tabs.value = enriched
+                        _activeTabId.value = activeId ?: enriched.first().id
+                    }
+                }
+                if (_previewProjectRoot.value == null && proj.isNotEmpty()) {
+                    _previewProjectRoot.value = proj.first().rootPath
+                    _previewHtmlFiles.value = repo.listHtmlFiles(File(proj.first().rootPath))
+                }
+            }
+        }
+    }
+
+    fun onWelcomeFinished() {
+        if (welcomeCompletedOnce) return
+        welcomeCompletedOnce = true
+        _startGate.value = AppStartGate.Ready
+        viewModelScope.launch {
+            prefs.markWelcomeSeen()
+        }
+    }
+
+    fun updateSettings(transform: (AxSettings) -> AxSettings) {
+        viewModelScope.launch {
+            prefs.update(transform)
+        }
+    }
+
+    fun toast(msg: String) {
+        _messages.tryEmit(msg)
+    }
+
+    // ---- Tabs & Editor ----
+    fun createNewScratchTab(fileName: String = "untitled.html", initialContent: String = "") {
+        val det = LanguageDetector.detect(fileName, initialContent)
+        val tab = EditorTab(
+            fileName = fileName,
+            path = null,
+            source = FileSource.INTERNAL,
+            content = initialContent,
+            savedContent = "",
+            encoding = _settings.value.defaultEncoding,
+            detectedLanguage = det.language,
+            detectionConfidence = det.confidence,
+        )
+        _tabs.update { it + tab }
+        _activeTabId.value = tab.id
+        undoStacks[tab.id] = UndoRedoStack()
+        persistSessionAsync()
+        _pendingNavRoute.tryEmit("editor")
+    }
+
+    fun createNewFileInWorkspace(fileName: String, initialContent: String = "", parentDir: File = repo.scratchRoot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = repo.createNewInternalFile(fileName, parentDir, initialContent)
+            addOrUpdateRecent(
+                FileRecord(
+                    name = file.name,
+                    path = file.absolutePath,
+                    source = FileSource.INTERNAL,
+                    sizeBytes = file.length(),
+                    lastModified = file.lastModified(),
+                    encoding = _settings.value.defaultEncoding,
+                )
+            )
+            refreshFileBrowser()
+            withContext(Dispatchers.Main) {
+                openFileInTab(file.absolutePath, file.name, FileSource.INTERNAL, null)
+            }
+        }
+    }
+
+    fun openFileInTab(path: String, fileName: String, source: FileSource, projectId: String? = null, jumpLine: Int? = null) {
+        val existing = _tabs.value.firstOrNull { it.path == path }
+        if (existing != null) {
+            _activeTabId.value = existing.id
+            if (jumpLine != null) goToLine(jumpLine)
+            _pendingNavRoute.tryEmit("editor")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val encoding = _settings.value.defaultEncoding
+            val content = repo.readFileText(path, source, encoding).getOrElse { err ->
+                toast("Gagal membuka file: ${err.message}")
+                return@launch
+            }
+            val det = LanguageDetector.detect(fileName, content)
+            val cursor = if (jumpLine != null) EditorOperations.lineStartOffset(content, jumpLine) else 0
+            val tab = EditorTab(
+                fileName = fileName,
+                path = path,
+                source = source,
+                content = content,
+                savedContent = content,
+                encoding = encoding,
+                cursorIndex = cursor,
+                selectionEnd = cursor,
+                detectedLanguage = det.language,
+                detectionConfidence = det.confidence,
+                lastSavedAt = System.currentTimeMillis(),
+                projectId = projectId,
+            )
+            withContext(Dispatchers.Main) {
+                _tabs.update { it + tab }
+                _activeTabId.value = tab.id
+                undoStacks[tab.id] = UndoRedoStack()
+                _pendingNavRoute.tryEmit("editor")
+            }
+            addOrUpdateRecent(
+                FileRecord(
+                    name = fileName,
+                    path = path,
+                    source = source,
+                    sizeBytes = content.toByteArray().size.toLong(),
+                    lastModified = System.currentTimeMillis(),
+                    encoding = encoding,
+                    projectId = projectId,
+                )
+            )
+            persistSessionAsync()
+        }
+    }
+
+    fun openSafDocument(uri: Uri) {
+        repo.takePersistablePermission(uri, write = true)
+        val name = repo.getDisplayNameForUri(uri)
+        openFileInTab(uri.toString(), name, FileSource.SAF)
+    }
+
+    fun openSafFolder(uri: Uri) {
+        repo.takePersistablePermission(uri, write = true)
+        val name = repo.getDisplayNameForUri(uri).ifBlank { "External Folder" }
+        val entries = repo.listSafTreeEntries(uri.toString())
+        _fileBrowser.value = FileBrowserState(
+            currentPath = uri.toString(),
+            source = FileSource.SAF,
+            treeRootUri = uri.toString(),
+            breadcrumbs = listOf(name to uri.toString()),
+            entries = entries,
+        )
+        _pendingNavRoute.tryEmit("files")
+    }
+
+    fun selectTab(tabId: String) {
+        _activeTabId.value = tabId
+        _undoRevision.update { it + 1 }
+        persistSessionAsync()
+    }
+
+    fun closeTab(tabId: String) {
+        val current = _tabs.value
+        val idx = current.indexOfFirst { it.id == tabId }
+        if (idx == -1) return
+        val next = current.filterNot { it.id == tabId }
+        undoStacks.remove(tabId)
+        repo.clearDraft(tabId)
+        _tabs.value = next
+        if (_activeTabId.value == tabId) {
+            _activeTabId.value = next.getOrNull((idx - 1).coerceAtLeast(0))?.id
+        }
+        persistSessionAsync()
+    }
+
+    fun closeOtherTabs(keepTabId: String) {
+        val keep = _tabs.value.firstOrNull { it.id == keepTabId } ?: return
+        _tabs.value.filter { it.id != keepTabId }.forEach {
+            undoStacks.remove(it.id)
+            repo.clearDraft(it.id)
+        }
+        _tabs.value = listOf(keep)
+        _activeTabId.value = keep.id
+        persistSessionAsync()
+    }
+
+    fun closeAllTabs() {
+        _tabs.value.forEach { repo.clearDraft(it.id) }
+        undoStacks.clear()
+        _tabs.value = emptyList()
+        _activeTabId.value = null
+        persistSessionAsync()
+    }
+
+    fun onEditorTextChanged(
+        tabId: String,
+        newTextRaw: String,
+        newCursorRaw: Int,
+        newSelEnd: Int,
+        pushUndo: Boolean = true,
+    ) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val s = _settings.value
+        val tabUnit = if (s.useSpacesForTab) " ".repeat(s.tabSize) else "\t"
+
+        val (processedText, processedCursor) = if (newTextRaw != tab.content && newCursorRaw == newSelEnd) {
+            EditorOperations.handleSmartTyping(
+                oldText = tab.content,
+                newText = newTextRaw,
+                newCursor = newCursorRaw,
+                autoBrackets = s.autoBracketsEnabled,
+                autoIndent = s.autoIndentEnabled,
+                tabUnit = tabUnit,
+            )
+        } else {
+            newTextRaw to newCursorRaw
+        }
+
+        if (pushUndo && processedText != tab.content) {
+            val stack = undoStacks.getOrPut(tabId) { UndoRedoStack() }
+            stack.push(TextSnapshot(tab.content, tab.cursorIndex))
+            _undoRevision.update { it + 1 }
+        }
+
+        val reDetect = processedText != tab.content && tab.manualLanguage == null &&
+            (tab.extension.isEmpty() || tab.extension == "txt" || tab.content.isBlank() || processedText.length < 1500)
+        val det = if (reDetect) LanguageDetector.detect(tab.fileName, processedText) else null
+
+        _tabs.update { list ->
+            list.map {
+                if (it.id != tabId) it
+                else it.copy(
+                    content = processedText,
+                    cursorIndex = processedCursor.coerceIn(0, processedText.length),
+                    selectionEnd = if (processedText != newTextRaw) processedCursor else newSelEnd.coerceIn(0, processedText.length),
+                    detectedLanguage = det?.language ?: it.detectedLanguage,
+                    detectionConfidence = det?.confidence ?: it.detectionConfidence,
+                )
+            }
+        }
+
+        if (processedText != tab.content) {
+            // Crash-recovery draft + debounced autosave
+            if (s.autosaveEnabled) scheduleAutosave(tabId)
+            else viewModelScope.launch(Dispatchers.IO) { repo.saveDraft(tabId, processedText) }
+
+            if (s.previewMode == LivePreviewMode.AUTO && server.isRunning) {
+                schedulePreviewReload()
+            }
+        }
+    }
+
+    private fun scheduleAutosave(tabId: String) {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(1400)
+            val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return@launch
+            if (tab.path != null && tab.isDirty) {
+                saveTabInternal(tab, silent = true)
+            } else if (tab.isDirty) {
+                withContext(Dispatchers.IO) { repo.saveDraft(tabId, tab.content) }
+                _lastSaveStatus.value = "Draft"
+            }
+        }
+    }
+
+    private fun schedulePreviewReload() {
+        previewDebounceJob?.cancel()
+        previewDebounceJob = viewModelScope.launch {
+            delay(700)
+            _previewReloadSignal.update { it + 1 }
+        }
+    }
+
+    fun canUndo(tabId: String): Boolean = undoStacks[tabId]?.canUndo() == true
+    fun canRedo(tabId: String): Boolean = undoStacks[tabId]?.canRedo() == true
+
+    fun undo(tabId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val prev = undoStacks[tabId]?.undo(TextSnapshot(tab.content, tab.cursorIndex)) ?: return
+        _undoRevision.update { it + 1 }
+        _tabs.update { list ->
+            list.map {
+                if (it.id == tabId) it.copy(content = prev.text, cursorIndex = prev.cursor, selectionEnd = prev.cursor) else it
+            }
+        }
+    }
+
+    fun redo(tabId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val next = undoStacks[tabId]?.redo(TextSnapshot(tab.content, tab.cursorIndex)) ?: return
+        _undoRevision.update { it + 1 }
+        _tabs.update { list ->
+            list.map {
+                if (it.id == tabId) it.copy(content = next.text, cursorIndex = next.cursor, selectionEnd = next.cursor) else it
+            }
+        }
+    }
+
+    fun insertAtCursor(textToInsert: String) {
+        val tab = activeTab ?: return
+        val start = minOf(tab.cursorIndex, tab.selectionEnd).coerceIn(0, tab.content.length)
+        val end = maxOf(tab.cursorIndex, tab.selectionEnd).coerceIn(start, tab.content.length)
+        val actual = if (textToInsert == "Tab") {
+            if (_settings.value.useSpacesForTab) " ".repeat(_settings.value.tabSize) else "\t"
+        } else textToInsert
+        val updated = tab.content.replaceRange(start, end, actual)
+        val nextCursor = start + actual.length
+        onEditorTextChanged(tab.id, updated, nextCursor, nextCursor, pushUndo = true)
+    }
+
+    fun setManualLanguage(tabId: String, language: CodeLanguage?) {
+        _tabs.update { list ->
+            list.map {
+                if (it.id != tabId) it
+                else if (language == null) {
+                    val det = LanguageDetector.detect(it.fileName, it.content)
+                    it.copy(manualLanguage = null, detectedLanguage = det.language, detectionConfidence = det.confidence)
+                } else {
+                    it.copy(manualLanguage = language)
+                }
+            }
+        }
+        persistSessionAsync()
+    }
+
+    fun setTabEncoding(tabId: String, encoding: String) {
+        _tabs.update { list ->
+            list.map { if (it.id == tabId) it.copy(encoding = encoding) else it }
+        }
+        toast("Encoding: $encoding")
+    }
+
+    fun goToLine(lineNumber: Int) {
+        val tab = activeTab ?: return
+        val offset = EditorOperations.lineStartOffset(tab.content, lineNumber)
+        _tabs.update { list ->
+            list.map { if (it.id == tab.id) it.copy(cursorIndex = offset, selectionEnd = offset) else it }
+        }
+    }
+
+    fun applyTransformOnActiveTab(transform: (EditorTab) -> Pair<String, Int>) {
+        val tab = activeTab ?: return
+        val (newText, newCursor) = transform(tab)
+        if (newText != tab.content) {
+            onEditorTextChanged(tab.id, newText, newCursor, newCursor, pushUndo = true)
+        }
+    }
+
+    fun saveActiveTab() {
+        val tab = activeTab ?: return
+        if (tab.path == null) {
+            // Save into internal workspace scratch folder immediately
+            val f = repo.createNewInternalFile(tab.fileName, repo.scratchRoot, tab.content)
+            _tabs.update { list ->
+                list.map {
+                    if (it.id == tab.id) it.copy(
+                        path = f.absolutePath,
+                        source = FileSource.INTERNAL,
+                        savedContent = it.content,
+                        lastSavedAt = System.currentTimeMillis(),
+                    ) else it
+                }
+            }
+            repo.clearDraft(tab.id)
+            _lastSaveStatus.value = "Tersimpan (${f.name})"
+            addOrUpdateRecent(
+                FileRecord(
+                    name = f.name,
+                    path = f.absolutePath,
+                    source = FileSource.INTERNAL,
+                    sizeBytes = f.length(),
+                    lastModified = f.lastModified(),
+                    encoding = tab.encoding,
+                )
+            )
+            refreshFileBrowser()
+            persistSessionAsync()
+            toast("Disimpan: ${f.name}")
+            if (_settings.value.previewMode == LivePreviewMode.ON_SAVE && server.isRunning) {
+                schedulePreviewReload()
+            }
+            return
+        }
+        viewModelScope.launch { saveTabInternal(tab, silent = false) }
+    }
+
+    fun saveTabAsInternal(fileName: String) {
+        val tab = activeTab ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = repo.createNewInternalFile(fileName, repo.scratchRoot, tab.content)
+            val det = LanguageDetector.detect(file.name, tab.content)
+            withContext(Dispatchers.Main) {
+                _tabs.update { list ->
+                    list.map {
+                        if (it.id == tab.id) it.copy(
+                            fileName = file.name,
+                            path = file.absolutePath,
+                            source = FileSource.INTERNAL,
+                            savedContent = it.content,
+                            detectedLanguage = det.language,
+                            detectionConfidence = det.confidence,
+                            lastSavedAt = System.currentTimeMillis(),
+                        ) else it
+                    }
+                }
+                toast("Disimpan sebagai ${file.name}")
+            }
+            repo.clearDraft(tab.id)
+            addOrUpdateRecent(
+                FileRecord(name = file.name, path = file.absolutePath, source = FileSource.INTERNAL, sizeBytes = file.length(), lastModified = file.lastModified())
+            )
+            refreshFileBrowser()
+            persistSessionAsync()
+        }
+    }
+
+    private suspend fun saveTabInternal(tab: EditorTab, silent: Boolean) {
+        val path = tab.path ?: return
+        val res = withContext(Dispatchers.IO) {
+            repo.writeFileText(path, tab.source, tab.content, tab.encoding)
+        }
+        res.onSuccess { size ->
+            repo.clearDraft(tab.id)
+            _tabs.update { list ->
+                list.map {
+                    if (it.id == tab.id) it.copy(savedContent = tab.content, lastSavedAt = System.currentTimeMillis()) else it
+                }
+            }
+            _lastSaveStatus.value = "Tersimpan (${tab.fileName})"
+            if (!silent) toast("Tersimpan: ${tab.fileName}")
+            addOrUpdateRecent(
+                FileRecord(
+                    name = tab.fileName,
+                    path = path,
+                    source = tab.source,
+                    sizeBytes = size,
+                    lastModified = System.currentTimeMillis(),
+                    encoding = tab.encoding,
+                    projectId = tab.projectId,
+                )
+            )
+            if (_settings.value.previewMode == LivePreviewMode.ON_SAVE && server.isRunning) {
+                schedulePreviewReload()
+            }
+            persistSessionAsync()
+        }.onFailure { e ->
+            _lastSaveStatus.value = "Gagal simpan"
+            toast("Gagal simpan: ${e.message}")
+        }
+    }
+
+    private fun persistSessionAsync() {
+        val snapshotTabs = _tabs.value
+        val active = _activeTabId.value
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveSessionTabs(snapshotTabs, active)
+        }
+    }
+
+    // ---- Recents / Favorites / Pins ----
+    private fun addOrUpdateRecent(record: FileRecord) {
+        val limit = _settings.value.recentFileLimit
+        _recents.update { list ->
+            val prev = list.firstOrNull { it.path == record.path }
+            val merged = if (prev != null) {
+                record.copy(id = prev.id, isFavorite = prev.isFavorite, isPinned = prev.isPinned)
+            } else record
+            val next = (listOf(merged) + list.filterNot { it.path == record.path }).take(limit)
+            viewModelScope.launch(Dispatchers.IO) { repo.saveRecents(next) }
+            next
+        }
+    }
+
+    fun toggleFavorite(record: FileRecord) {
+        _recents.update { list ->
+            val next = list.map { if (it.path == record.path) it.copy(isFavorite = !it.isFavorite) else it }
+            viewModelScope.launch(Dispatchers.IO) { repo.saveRecents(next) }
+            next
+        }
+    }
+
+    fun togglePin(record: FileRecord) {
+        _recents.update { list ->
+            val next = list.map { if (it.path == record.path) it.copy(isPinned = !it.isPinned) else it }
+            viewModelScope.launch(Dispatchers.IO) { repo.saveRecents(next) }
+            next
+        }
+    }
+
+    fun renameFileRecord(record: FileRecord, newName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.renameEntry(record.path, record.source, newName).onSuccess { newPath ->
+                val actualName = File(newPath).name.ifBlank { newName }
+                _recents.update { list ->
+                    val next = list.map {
+                        if (it.path == record.path) it.copy(path = newPath, name = actualName, extension = actualName.substringAfterLast('.', "").lowercase()) else it
+                    }
+                    repo.saveRecents(next)
+                    next
+                }
+                _tabs.update { list ->
+                    list.map { if (it.path == record.path) it.copy(path = newPath, fileName = actualName) else it }
+                }
+                refreshFileBrowser()
+                toast("Diubah ke $actualName")
+            }.onFailure { toast("Gagal rename: ${it.message}") }
+        }
+    }
+
+    fun duplicateFileRecord(record: FileRecord) {
+        if (record.source != FileSource.INTERNAL) {
+            toast("Duplikasi langsung hanya tersedia untuk file lokal")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.duplicateInternalFile(record.path).onSuccess { copy ->
+                addOrUpdateRecent(
+                    FileRecord(name = copy.name, path = copy.absolutePath, source = FileSource.INTERNAL, sizeBytes = copy.length(), lastModified = copy.lastModified())
+                )
+                refreshFileBrowser()
+                toast("Diduplikasi: ${copy.name}")
+            }.onFailure { toast("Gagal duplikat: ${it.message}") }
+        }
+    }
+
+    fun deleteFileRecord(record: FileRecord) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteEntry(record.path, record.source)
+            _recents.update { list ->
+                val next = list.filterNot { it.path == record.path }
+                repo.saveRecents(next)
+                next
+            }
+            refreshFileBrowser()
+            toast("Dihapus: ${record.name}")
+        }
+    }
+
+    fun clearRecentHistory() {
+        _recents.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) { repo.saveRecents(emptyList()) }
+        toast("Riwayat dibersihkan")
+    }
+
+    // ---- Projects ----
+    fun createProject(name: String, template: ProjectTemplate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val proj = repo.createProjectFromTemplate(name, template)
+            _projects.value = repo.loadProjects()
+            refreshFileBrowser()
+            val entryFile = File(proj.rootPath, proj.mainFile)
+            withContext(Dispatchers.Main) {
+                _previewProjectRoot.value = proj.rootPath
+                _previewHtmlFiles.value = repo.listHtmlFiles(File(proj.rootPath))
+                if (entryFile.exists()) {
+                    openFileInTab(entryFile.absolutePath, entryFile.name, FileSource.INTERNAL, proj.id)
+                }
+                toast("Proyek dibuat: ${proj.name}")
+            }
+        }
+    }
+
+    fun openProjectInExplorer(project: ProjectRecord) {
+        if (project.source == FileSource.INTERNAL) {
+            val dir = File(project.rootPath)
+            _fileBrowser.value = FileBrowserState(
+                currentPath = dir.absolutePath,
+                source = FileSource.INTERNAL,
+                breadcrumbs = listOf("Workspace" to repo.workspaceRoot.absolutePath, project.name to dir.absolutePath),
+                entries = repo.listInternalEntries(dir),
+            )
+            _previewProjectRoot.value = project.rootPath
+            _previewHtmlFiles.value = repo.listHtmlFiles(dir)
+            _pendingNavRoute.tryEmit("files")
+        }
+    }
+
+    fun deleteProject(project: ProjectRecord) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (project.source == FileSource.INTERNAL) {
+                File(project.rootPath).deleteRecursively()
+            }
+            val next = _projects.value.filterNot { it.id == project.id }
+            repo.saveProjects(next)
+            _projects.value = next
+            refreshFileBrowser()
+            toast("Proyek dihapus: ${project.name}")
+        }
+    }
+
+    fun importZip(uri: Uri, name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.importZipProject(uri, name).onSuccess { proj ->
+                _projects.value = repo.loadProjects()
+                refreshFileBrowser()
+                toast("ZIP diimpor: ${proj.name} (${proj.fileCount} file)")
+            }.onFailure { toast("Gagal impor ZIP: ${it.message}") }
+        }
+    }
+
+    fun exportProjectZip(dirPath: String, destUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.exportZipToUri(File(dirPath), destUri).onSuccess { bytes ->
+                toast("ZIP diekspor (${bytes / 1024} KB)")
+            }.onFailure { toast("Gagal ekspor ZIP: ${it.message}") }
+        }
+    }
+
+    // ---- File Manager ----
+    fun refreshFileBrowser() {
+        val state = _fileBrowser.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = when (state.source) {
+                FileSource.INTERNAL -> repo.listInternalEntries(File(state.currentPath))
+                FileSource.SAF -> repo.listSafTreeEntries(state.treeRootUri ?: state.currentPath, null)
+            }
+            _fileBrowser.update { it.copy(entries = entries) }
+        }
+    }
+
+    fun navigateToFolder(entry: FileBrowserEntry) {
+        if (!entry.isDirectory) {
+            openFileInTab(entry.path, entry.name, entry.source)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = _fileBrowser.value
+            val entries = when (entry.source) {
+                FileSource.INTERNAL -> repo.listInternalEntries(File(entry.path))
+                FileSource.SAF -> {
+                    val docId = android.provider.DocumentsContract.getDocumentId(Uri.parse(entry.path))
+                    repo.listSafTreeEntries(cur.treeRootUri ?: entry.path, docId)
+                }
+            }
+            _fileBrowser.update {
+                it.copy(
+                    currentPath = entry.path,
+                    source = entry.source,
+                    breadcrumbs = it.breadcrumbs + (entry.name to entry.path),
+                    entries = entries,
+                    selectedPaths = emptySet(),
+                    isMultiSelect = false,
+                )
+            }
+        }
+    }
+
+    fun navigateBreadcrumb(index: Int) {
+        val cur = _fileBrowser.value
+        val target = cur.breadcrumbs.getOrNull(index) ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = if (cur.source == FileSource.INTERNAL || index == 0 && cur.treeRootUri == null) {
+                repo.listInternalEntries(File(target.second))
+            } else {
+                repo.listSafTreeEntries(cur.treeRootUri ?: target.second, null)
+            }
+            _fileBrowser.update {
+                it.copy(
+                    currentPath = target.second,
+                    breadcrumbs = cur.breadcrumbs.take(index + 1),
+                    entries = entries,
+                    selectedPaths = emptySet(),
+                    isMultiSelect = false,
+                )
+            }
+        }
+    }
+
+    fun navigateToInternalRoot() {
+        _fileBrowser.value = FileBrowserState(
+            currentPath = repo.workspaceRoot.absolutePath,
+            source = FileSource.INTERNAL,
+            breadcrumbs = listOf("Workspace" to repo.workspaceRoot.absolutePath),
+            entries = repo.listInternalEntries(repo.workspaceRoot),
+        )
+    }
+
+    fun updateBrowserFilter(search: String? = null, ext: String? = null, sort: FileSortMode? = null) {
+        _fileBrowser.update {
+            it.copy(
+                searchQuery = search ?: it.searchQuery,
+                extensionFilter = ext ?: it.extensionFilter,
+                sortMode = sort ?: it.sortMode,
+            )
+        }
+    }
+
+    fun toggleBrowserSelection(path: String) {
+        _fileBrowser.update {
+            val next = if (path in it.selectedPaths) it.selectedPaths - path else it.selectedPaths + path
+            it.copy(selectedPaths = next, isMultiSelect = next.isNotEmpty())
+        }
+    }
+
+    fun clearBrowserSelection() {
+        _fileBrowser.update { it.copy(selectedPaths = emptySet(), isMultiSelect = false) }
+    }
+
+    fun createFolderInCurrentDir(name: String) {
+        val cur = _fileBrowser.value
+        if (cur.source != FileSource.INTERNAL) {
+            toast("Buat folder langsung di penyimpanan internal")
+            return
+        }
+        repo.createInternalFolder(File(cur.currentPath), name)
+        refreshFileBrowser()
+        toast("Folder dibuat: $name")
+    }
+
+    fun toggleFavoriteFolder(name: String, path: String, source: FileSource) {
+        _favoriteFolders.update { list ->
+            val exists = list.any { it.path == path }
+            val next = if (exists) list.filterNot { it.path == path } else list + FavoriteFolder(name, path, source)
+            viewModelScope.launch(Dispatchers.IO) { repo.saveFavoriteFolders(next) }
+            next
+        }
+        toast("Folder favorit diperbarui")
+    }
+
+    // ---- Localhost Preview Server ----
+    fun preparePreviewForActiveTabOrProject(projectRootOverride: String? = null) {
+        val tab = activeTab
+        val rootDir = when {
+            projectRootOverride != null -> File(projectRootOverride)
+            tab?.projectId != null -> _projects.value.firstOrNull { it.id == tab.projectId }?.let { File(it.rootPath) }
+            tab?.path != null && tab.source == FileSource.INTERNAL -> File(tab.path).parentFile
+            _previewProjectRoot.value != null -> File(_previewProjectRoot.value!!)
+            _projects.value.isNotEmpty() -> File(_projects.value.first().rootPath)
+            else -> repo.scratchRoot
+        } ?: repo.scratchRoot
+
+        val htmlFiles = repo.listHtmlFiles(rootDir)
+        _previewProjectRoot.value = rootDir.absolutePath
+        _previewHtmlFiles.value = htmlFiles
+        val entry = when {
+            tab?.path != null && tab.source == FileSource.INTERNAL &&
+                (tab.extension == "html" || tab.extension == "htm") &&
+                File(tab.path).parentFile?.canonicalPath == rootDir.canonicalPath -> tab.fileName
+            htmlFiles.contains("index.html") -> "index.html"
+            htmlFiles.isNotEmpty() -> htmlFiles.first()
+            else -> _settings.value.previewDefaultFile
+        }
+        startLocalServer(rootDir.absolutePath, entry)
+    }
+
+    fun startLocalServer(rootPath: String, entryFile: String = "index.html") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(rootPath)
+            val htmls = repo.listHtmlFiles(dir)
+            _previewProjectRoot.value = dir.absolutePath
+            _previewHtmlFiles.value = htmls
+            val res = server.start(dir, entryFile)
+            res.onSuccess { url ->
+                _serverState.value = PreviewServerState.Running(
+                    url = url,
+                    port = server.port,
+                    rootPath = dir.absolutePath,
+                    activeFile = entryFile,
+                )
+                _previewReloadSignal.update { it + 1 }
+            }.onFailure { err ->
+                _serverState.value = PreviewServerState.Error(err.message ?: "Server failed")
+            }
+        }
+    }
+
+    fun stopLocalServer() {
+        server.stop()
+        _serverState.value = PreviewServerState.Stopped
+    }
+
+    fun triggerPreviewReload() {
+        _previewReloadSignal.update { it + 1 }
+    }
+
+    // ---- Snippets ----
+    fun addOrUpdateSnippet(item: SnippetItem) {
+        _snippets.update { list ->
+            val exists = list.any { it.id == item.id && !it.isBuiltIn }
+            val next = if (exists) list.map { if (it.id == item.id) item else it }
+            else listOf(item.copy(id = UUID.randomUUID().toString(), isBuiltIn = false)) + list
+            viewModelScope.launch(Dispatchers.IO) { repo.saveCustomSnippets(next) }
+            next
+        }
+        toast("Snippet disimpan")
+    }
+
+    fun deleteSnippet(item: SnippetItem) {
+        if (item.isBuiltIn) {
+            toast("Snippet bawaan tidak bisa dihapus")
+            return
+        }
+        _snippets.update { list ->
+            val next = list.filterNot { it.id == item.id }
+            viewModelScope.launch(Dispatchers.IO) { repo.saveCustomSnippets(next) }
+            next
+        }
+        toast("Snippet dihapus")
+    }
+
+    fun exportSnippetsText(): String = repo.exportSnippetsJson(_snippets.value)
+
+    fun importSnippetsFromJson(raw: String) {
+        repo.importSnippetsJson(raw).onSuccess { imported ->
+            val next = imported + _snippets.value
+            _snippets.value = next
+            viewModelScope.launch(Dispatchers.IO) { repo.saveCustomSnippets(next) }
+            toast("${imported.size} snippet diimpor")
+        }.onFailure { toast("JSON snippet tidak valid: ${it.message}") }
+    }
+
+    // ---- Global Search ----
+    fun runGlobalSearch(query: String, caseSensitive: Boolean, wholeWord: Boolean, useRegex: Boolean) {
+        if (query.isBlank()) {
+            _globalSearchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isSearching.value = true
+            val res = repo.searchInDirectory(repo.workspaceRoot, query, caseSensitive, wholeWord, useRegex)
+            _globalSearchResults.value = res
+            _isSearching.value = false
+        }
+    }
+
+    fun replaceAcrossWorkspace(query: String, replacement: String, caseSensitive: Boolean, wholeWord: Boolean, useRegex: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = repo.replaceInDirectory(repo.workspaceRoot, query, replacement, caseSensitive, wholeWord, useRegex)
+            toast("$count perubahan diterapkan")
+            runGlobalSearch(query, caseSensitive, wholeWord, useRegex)
+        }
+    }
+
+    // ---- Intents / Clipboard / Sharing ----
+    fun copyText(label: String, text: String) {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("Disalin: $text")
+    }
+
+    fun openExternalUrl(url: String) {
+        val ctx = getApplication<Application>()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { ctx.startActivity(intent) }.onFailure { toast("Tidak dapat membuka tautan") }
+    }
+
+    fun shareFileOrText(fileName: String, content: String, path: String? = null, source: FileSource = FileSource.INTERNAL) {
+        val ctx = getApplication<Application>()
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (path != null && source == FileSource.INTERNAL && File(path).exists()) {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(path))
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, fileName)
+                putExtra(Intent.EXTRA_TEXT, content)
+            }
+        }
+        val chooser = Intent.createChooser(shareIntent, "Bagikan $fileName").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { ctx.startActivity(chooser) }.onFailure { toast("Gagal berbagi file") }
+    }
+
+    fun shareProjectZip(dirPath: String, projectName: String) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.exportDirectoryToZip(File(dirPath), "$projectName.zip").onSuccess { zip ->
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", zip)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(intent, "Bagikan $projectName.zip").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { ctx.startActivity(chooser) }.onFailure { toast("Gagal berbagi ZIP") }
+            }.onFailure { toast("Gagal membuat ZIP: ${it.message}") }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = repo.clearTemporaryCache()
+            toast("Cache dibersihkan (${bytes / 1024} KB)")
+        }
+    }
+
+    fun resetPreferences() {
+        viewModelScope.launch {
+            prefs.resetPreferencesPreserveWelcome()
+            toast("Pengaturan direset")
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        server.stop()
+    }
+}

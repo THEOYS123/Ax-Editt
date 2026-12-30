@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ax-Edit</string>
+    <string name="app_tagline">Advanced Android Code Editor</string>
+    <string name="welcome_title">Ax-Edit</string>
+    <string name="welcome_subtitle">Welcome To Ax-Edit</string>
+    <string name="developer_name">THEOYS123</string>
+    <string name="developer_github_url">https://github.com/THEOYS123</string>
+    <string name="developer_telegram_url">https://t.me/flood1233</string>
+    <string name="developer_telegram_username">flood1233</string>
+    <string name="cd_ax_edit_logo">Ax-Edit Logo</string>
+    <string name="cd_github_icon">GitHub</string>
+    <string name="cd_telegram_icon">Telegram</string>
+    <string name="cd_back">Kembali</string>
+</resources>

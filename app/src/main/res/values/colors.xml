@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ax_black">#FF090909</color>
+    <color name="ax_pure_black">#FF000000</color>
+    <color name="ax_surface_dark">#FF141414</color>
+    <color name="ax_surface_dark_secondary">#FF1D1D1D</color>
+    <color name="ax_border_dark">#FF303030</color>
+    <color name="ax_white">#FFFFFFFF</color>
+    <color name="ax_surface_light">#FFF5F5F5</color>
+    <color name="ax_text_light">#FF111111</color>
+</resources>
