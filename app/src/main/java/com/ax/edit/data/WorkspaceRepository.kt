@@ -672,8 +672,9 @@ class WorkspaceRepository(private val context: Context) {
                     put("manualLanguage", t.manualLanguage?.name ?: "")
                     put("projectId", t.projectId ?: "")
                     put("cursorIndex", t.cursorIndex)
+                    put("selectionEnd", t.selectionEnd)
                 })
-                if (t.isDirty) saveDraft(t.id, t.content) else clearDraft(t.id)
+                if (t.isDirty || (t.path == null && t.content.isNotEmpty())) saveDraft(t.id, t.content) else clearDraft(t.id)
             }
             put("tabs", arr)
         }
@@ -700,6 +701,8 @@ class WorkspaceRepository(private val context: Context) {
                 val draft = loadDraft(id)
                 val content = draft ?: savedContent
                 val manual = o.optString("manualLanguage").takeIf { it.isNotEmpty() }?.let { CodeLanguage.fromName(it) }
+                val cur = o.optInt("cursorIndex", 0).coerceIn(0, content.length)
+                val selEnd = o.optInt("selectionEnd", cur).coerceIn(0, content.length)
                 tabs += EditorTab(
                     id = id,
                     fileName = fileName,
@@ -708,7 +711,8 @@ class WorkspaceRepository(private val context: Context) {
                     content = content,
                     savedContent = savedContent,
                     encoding = encoding,
-                    cursorIndex = o.optInt("cursorIndex", 0).coerceIn(0, content.length),
+                    cursorIndex = cur,
+                    selectionEnd = selEnd,
                     manualLanguage = manual,
                     projectId = o.optString("projectId").takeIf { it.isNotEmpty() },
                 )

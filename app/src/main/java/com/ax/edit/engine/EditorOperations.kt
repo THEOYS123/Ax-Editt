@@ -73,7 +73,7 @@ object EditorOperations {
         autoIndent: Boolean,
         tabUnit: String,
     ): Pair<String, Int> {
-        // Only intervene on single-character insertions
+        // Only intervene on single-character insertions at a clean caret
         if (newText.length != oldText.length + 1 || newCursor <= 0 || newCursor > newText.length) {
             return newText to newCursor
         }
@@ -107,6 +107,40 @@ object EditorOperations {
         }
 
         return newText to newCursor
+    }
+
+    fun moveCursor(text: String, cursor: Int, direction: String): Int {
+        val safe = cursor.coerceIn(0, text.length)
+        if (text.isEmpty()) return 0
+        val lineStart = text.lastIndexOf('\n', (safe - 1).coerceAtLeast(0)).let { if (safe == 0 || it == -1) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', safe).let { if (it == -1) text.length else it }
+        return when (direction) {
+            "←" -> (safe - 1).coerceAtLeast(0)
+            "→" -> (safe + 1).coerceAtMost(text.length)
+            "Home" -> lineStart
+            "End" -> lineEnd
+            "↑" -> {
+                if (lineStart == 0) 0
+                else {
+                    val col = safe - lineStart
+                    val prevLineEnd = lineStart - 1
+                    val prevLineStart = text.lastIndexOf('\n', (prevLineEnd - 1).coerceAtLeast(0)).let {
+                        if (prevLineEnd == 0 || it == -1) 0 else it + 1
+                    }
+                    (prevLineStart + col).coerceAtMost(prevLineEnd)
+                }
+            }
+            "↓" -> {
+                if (lineEnd >= text.length) text.length
+                else {
+                    val col = safe - lineStart
+                    val nextLineStart = lineEnd + 1
+                    val nextLineEnd = text.indexOf('\n', nextLineStart).let { if (it == -1) text.length else it }
+                    (nextLineStart + col).coerceAtMost(nextLineEnd)
+                }
+            }
+            else -> safe
+        }
     }
 
     fun findMatchingBracket(text: String, cursor: Int): Pair<Int, Int>? {
@@ -298,7 +332,8 @@ object EditorOperations {
     }
 
     fun codingToolbarKeys(language: CodeLanguage): List<String> {
-        val base = listOf("{", "}", "(", ")", "[", "]", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "@", "$", "%", "&", "+", "-", "_", ",", ".", "Tab")
+        val nav = listOf("Tab", "←", "→", "↑", "↓", "Home", "End")
+        val base = listOf("{", "}", "(", ")", "[", "]", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "@", "$", "%", "&", "+", "-", "_", ",", ".")
         val extras = when (language) {
             CodeLanguage.HTML, CodeLanguage.XML -> listOf("<div>", "</>", "class=\"\"", "id=\"\"")
             CodeLanguage.CSS -> listOf("px", "rem", "flex", "!important")
@@ -309,6 +344,6 @@ object EditorOperations {
             CodeLanguage.SQL -> listOf("SELECT", "FROM", "WHERE", "*")
             else -> emptyList()
         }
-        return extras + base
+        return nav + extras + base
     }
 }

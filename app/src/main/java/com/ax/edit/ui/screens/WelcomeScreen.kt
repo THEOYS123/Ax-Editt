@@ -31,11 +31,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * One-time exclusive opening screen shown ONLY on first install.
+ * Opening screen shown on every fresh app launch (not replayed on rotation/recomposition).
  * - Pitch black #000000 background
  * - Crisp white original Ax-Edit logo with subtle fade-in + scale
  * - "Ax-Edit" + "Welcome To Ax-Edit"
  * - Exact 2000ms display duration, no fake progress bar or spinner
+ * - Never resets user data, saved tabs, or preferences
  */
 @Composable
 fun WelcomeScreen(

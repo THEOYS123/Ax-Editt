@@ -71,7 +71,7 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     val prefs = com.ax.edit.data.PreferencesStore(application)
     private val server = LocalhostServer()
 
-    private val _startGate = MutableStateFlow<AppStartGate>(AppStartGate.Loading)
+    private val _startGate = MutableStateFlow<AppStartGate>(AppStartGate.ShowWelcome)
     val startGate: StateFlow<AppStartGate> = _startGate.asStateFlow()
 
     private val _settings = MutableStateFlow(AxSettings())
@@ -134,8 +134,13 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     private val _undoRevision = MutableStateFlow(0)
     val undoRevision: StateFlow<Int> = _undoRevision.asStateFlow()
 
+    /** Incremented only when tab text or cursor changes externally (undo/redo/insert/find/goToLine/format). */
+    private val _editorSyncVersion = MutableStateFlow(0L)
+    val editorSyncVersion: StateFlow<Long> = _editorSyncVersion.asStateFlow()
+
     private val undoStacks = mutableMapOf<String, UndoRedoStack>()
     private var autosaveJob: Job? = null
+    private var draftJob: Job? = null
     private var previewDebounceJob: Job? = null
     private var welcomeCompletedOnce = false
 
@@ -153,10 +158,10 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                     _settings.value = s
                 }
             }
-            // One-time welcome gate check
+            // Load persisted settings without suppressing Welcome screen on fresh launches
             val initial = prefs.settingsFlow.first()
             _settings.value = initial
-            _startGate.value = if (!initial.hasSeenWelcome && !welcomeCompletedOnce) {
+            _startGate.value = if (!welcomeCompletedOnce) {
                 AppStartGate.ShowWelcome
             } else {
                 AppStartGate.Ready
@@ -187,6 +192,7 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         _tabs.value = enriched
                         _activeTabId.value = activeId ?: enriched.first().id
+                        _editorSyncVersion.update { it + 1 }
                     }
                 }
                 if (_previewProjectRoot.value == null && proj.isNotEmpty()) {
@@ -201,9 +207,6 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         if (welcomeCompletedOnce) return
         welcomeCompletedOnce = true
         _startGate.value = AppStartGate.Ready
-        viewModelScope.launch {
-            prefs.markWelcomeSeen()
-        }
     }
 
     fun updateSettings(transform: (AxSettings) -> AxSettings) {
@@ -372,12 +375,17 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         newCursorRaw: Int,
         newSelEnd: Int,
         pushUndo: Boolean = true,
-    ) {
-        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        isComposing: Boolean = false,
+        fromExternal: Boolean = false,
+    ): Pair<String, IntRange> {
+        val tab = _tabs.value.firstOrNull { it.id == tabId }
+            ?: return newTextRaw to (newCursorRaw..newSelEnd)
         val s = _settings.value
         val tabUnit = if (s.useSpacesForTab) " ".repeat(s.tabSize) else "\t"
 
-        val (processedText, processedCursor) = if (newTextRaw != tab.content && newCursorRaw == newSelEnd) {
+        val shouldSmartType = !isComposing && !fromExternal &&
+            newTextRaw != tab.content && newCursorRaw == newSelEnd
+        val (processedText, processedCursor) = if (shouldSmartType) {
             EditorOperations.handleSmartTyping(
                 oldText = tab.content,
                 newText = newTextRaw,
@@ -390,14 +398,18 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
             newTextRaw to newCursorRaw
         }
 
+        val safeCursor = processedCursor.coerceIn(0, processedText.length)
+        val safeEnd = if (processedText != newTextRaw) safeCursor else newSelEnd.coerceIn(0, processedText.length)
+
         if (pushUndo && processedText != tab.content) {
             val stack = undoStacks.getOrPut(tabId) { UndoRedoStack() }
             stack.push(TextSnapshot(tab.content, tab.cursorIndex))
             _undoRevision.update { it + 1 }
         }
 
-        val reDetect = processedText != tab.content && tab.manualLanguage == null &&
-            (tab.extension.isEmpty() || tab.extension == "txt" || tab.content.isBlank() || processedText.length < 1500)
+        // Only auto-detect from content when no strong file extension is present
+        val hasWeakExt = tab.extension.isEmpty() || tab.extension in setOf("txt", "log", "conf")
+        val reDetect = processedText != tab.content && tab.manualLanguage == null && hasWeakExt
         val det = if (reDetect) LanguageDetector.detect(tab.fileName, processedText) else null
 
         _tabs.update { list ->
@@ -405,21 +417,54 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.id != tabId) it
                 else it.copy(
                     content = processedText,
-                    cursorIndex = processedCursor.coerceIn(0, processedText.length),
-                    selectionEnd = if (processedText != newTextRaw) processedCursor else newSelEnd.coerceIn(0, processedText.length),
+                    cursorIndex = safeCursor,
+                    selectionEnd = safeEnd,
                     detectedLanguage = det?.language ?: it.detectedLanguage,
                     detectionConfidence = det?.confidence ?: it.detectionConfidence,
                 )
             }
         }
 
+        if (fromExternal || processedText != newTextRaw) {
+            _editorSyncVersion.update { it + 1 }
+        }
+
         if (processedText != tab.content) {
-            // Crash-recovery draft + debounced autosave
             if (s.autosaveEnabled) scheduleAutosave(tabId)
-            else viewModelScope.launch(Dispatchers.IO) { repo.saveDraft(tabId, processedText) }
+            else scheduleDraftSave(tabId)
 
             if (s.previewMode == LivePreviewMode.AUTO && server.isRunning) {
                 schedulePreviewReload()
+            }
+        }
+        return processedText to (safeCursor..safeEnd)
+    }
+
+    fun setCursorSelection(tabId: String, start: Int, end: Int, fromExternal: Boolean = false) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val s = start.coerceIn(0, tab.content.length)
+        val e = end.coerceIn(0, tab.content.length)
+        if (tab.cursorIndex == s && tab.selectionEnd == e) return
+        _tabs.update { list ->
+            list.map { if (it.id == tabId) it.copy(cursorIndex = s, selectionEnd = e) else it }
+        }
+        if (fromExternal) _editorSyncVersion.update { it + 1 }
+    }
+
+    fun moveCursorOnActiveTab(direction: String) {
+        val tab = activeTab ?: return
+        val next = EditorOperations.moveCursor(tab.content, tab.selectionEnd, direction)
+        setCursorSelection(tab.id, next, next, fromExternal = true)
+    }
+
+    private fun scheduleDraftSave(tabId: String) {
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            delay(400)
+            val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return@launch
+            if (tab.isDirty) {
+                withContext(Dispatchers.IO) { repo.saveDraft(tabId, tab.content) }
+                _lastSaveStatus.value = "Draft"
             }
         }
     }
@@ -427,13 +472,28 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleAutosave(tabId: String) {
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
-            delay(1400)
+            delay(1200)
             val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return@launch
             if (tab.path != null && tab.isDirty) {
                 saveTabInternal(tab, silent = true)
             } else if (tab.isDirty) {
                 withContext(Dispatchers.IO) { repo.saveDraft(tabId, tab.content) }
                 _lastSaveStatus.value = "Draft"
+            }
+        }
+    }
+
+    fun flushPendingSaves() {
+        val snapshotTabs = _tabs.value
+        val active = _activeTabId.value
+        autosaveJob?.cancel()
+        draftJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveSessionTabs(snapshotTabs, active)
+            snapshotTabs.forEach { tab ->
+                if (tab.path != null && tab.isDirty && _settings.value.autosaveEnabled) {
+                    repo.writeFileText(tab.path, tab.source, tab.content, tab.encoding)
+                }
             }
         }
     }
@@ -458,6 +518,8 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.id == tabId) it.copy(content = prev.text, cursorIndex = prev.cursor, selectionEnd = prev.cursor) else it
             }
         }
+        _editorSyncVersion.update { it + 1 }
+        if (_settings.value.autosaveEnabled) scheduleAutosave(tabId) else scheduleDraftSave(tabId)
     }
 
     fun redo(tabId: String) {
@@ -469,6 +531,8 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.id == tabId) it.copy(content = next.text, cursorIndex = next.cursor, selectionEnd = next.cursor) else it
             }
         }
+        _editorSyncVersion.update { it + 1 }
+        if (_settings.value.autosaveEnabled) scheduleAutosave(tabId) else scheduleDraftSave(tabId)
     }
 
     fun insertAtCursor(textToInsert: String) {
@@ -480,7 +544,64 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         } else textToInsert
         val updated = tab.content.replaceRange(start, end, actual)
         val nextCursor = start + actual.length
-        onEditorTextChanged(tab.id, updated, nextCursor, nextCursor, pushUndo = true)
+        onEditorTextChanged(tab.id, updated, nextCursor, nextCursor, pushUndo = true, fromExternal = true)
+    }
+
+    fun copySelectionOrLine() {
+        val tab = activeTab ?: return
+        val start = minOf(tab.cursorIndex, tab.selectionEnd).coerceIn(0, tab.content.length)
+        val end = maxOf(tab.cursorIndex, tab.selectionEnd).coerceIn(start, tab.content.length)
+        val text = if (end > start) {
+            tab.content.substring(start, end)
+        } else {
+            val ls = tab.content.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (start == 0 || it == -1) 0 else it + 1 }
+            val le = tab.content.indexOf('\n', start).let { if (it == -1) tab.content.length else it }
+            tab.content.substring(ls, le)
+        }
+        if (text.isNotEmpty()) {
+            copyText("Ax-Edit", text)
+        }
+    }
+
+    fun cutSelectionOrLine() {
+        val tab = activeTab ?: return
+        val start = minOf(tab.cursorIndex, tab.selectionEnd).coerceIn(0, tab.content.length)
+        val end = maxOf(tab.cursorIndex, tab.selectionEnd).coerceIn(start, tab.content.length)
+        if (end > start) {
+            val selected = tab.content.substring(start, end)
+            val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Ax-Edit", selected))
+            val updated = tab.content.removeRange(start, end)
+            onEditorTextChanged(tab.id, updated, start, start, pushUndo = true, fromExternal = true)
+            toast("Dipotong ke clipboard")
+        } else if (tab.content.isNotEmpty()) {
+            val ls = tab.content.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (start == 0 || it == -1) 0 else it + 1 }
+            val le = tab.content.indexOf('\n', start).let { if (it == -1) tab.content.length else it }
+            val line = tab.content.substring(ls, le)
+            val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Ax-Edit", line))
+            val (updated, cur) = EditorOperations.deleteCurrentLine(tab.content, start)
+            onEditorTextChanged(tab.id, updated, cur, cur, pushUndo = true, fromExternal = true)
+            toast("Baris dipotong ke clipboard")
+        }
+    }
+
+    fun pasteFromClipboard() {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0).coerceToText(getApplication()).toString()
+        } else ""
+        if (text.isNotEmpty()) {
+            insertAtCursor(text)
+        } else {
+            toast("Clipboard kosong")
+        }
+    }
+
+    fun selectAllActiveTab() {
+        val tab = activeTab ?: return
+        setCursorSelection(tab.id, 0, tab.content.length, fromExternal = true)
     }
 
     fun setManualLanguage(tabId: String, language: CodeLanguage?) {
@@ -502,57 +623,62 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         _tabs.update { list ->
             list.map { if (it.id == tabId) it.copy(encoding = encoding) else it }
         }
+        persistSessionAsync()
         toast("Encoding: $encoding")
     }
 
     fun goToLine(lineNumber: Int) {
         val tab = activeTab ?: return
         val offset = EditorOperations.lineStartOffset(tab.content, lineNumber)
-        _tabs.update { list ->
-            list.map { if (it.id == tab.id) it.copy(cursorIndex = offset, selectionEnd = offset) else it }
-        }
+        setCursorSelection(tab.id, offset, offset, fromExternal = true)
     }
 
     fun applyTransformOnActiveTab(transform: (EditorTab) -> Pair<String, Int>) {
         val tab = activeTab ?: return
         val (newText, newCursor) = transform(tab)
         if (newText != tab.content) {
-            onEditorTextChanged(tab.id, newText, newCursor, newCursor, pushUndo = true)
+            onEditorTextChanged(tab.id, newText, newCursor, newCursor, pushUndo = true, fromExternal = true)
         }
     }
 
     fun saveActiveTab() {
         val tab = activeTab ?: return
         if (tab.path == null) {
-            // Save into internal workspace scratch folder immediately
-            val f = repo.createNewInternalFile(tab.fileName, repo.scratchRoot, tab.content)
-            _tabs.update { list ->
-                list.map {
-                    if (it.id == tab.id) it.copy(
-                        path = f.absolutePath,
-                        source = FileSource.INTERNAL,
-                        savedContent = it.content,
-                        lastSavedAt = System.currentTimeMillis(),
-                    ) else it
+            viewModelScope.launch(Dispatchers.IO) {
+                val f = repo.createNewInternalFile(tab.fileName, repo.scratchRoot, tab.content)
+                val det = LanguageDetector.detect(f.name, tab.content)
+                withContext(Dispatchers.Main) {
+                    _tabs.update { list ->
+                        list.map {
+                            if (it.id == tab.id) it.copy(
+                                path = f.absolutePath,
+                                source = FileSource.INTERNAL,
+                                savedContent = it.content,
+                                detectedLanguage = det.language,
+                                detectionConfidence = det.confidence,
+                                lastSavedAt = System.currentTimeMillis(),
+                            ) else it
+                        }
+                    }
+                    repo.clearDraft(tab.id)
+                    _lastSaveStatus.value = "Tersimpan (${f.name})"
+                    addOrUpdateRecent(
+                        FileRecord(
+                            name = f.name,
+                            path = f.absolutePath,
+                            source = FileSource.INTERNAL,
+                            sizeBytes = f.length(),
+                            lastModified = f.lastModified(),
+                            encoding = tab.encoding,
+                        )
+                    )
+                    refreshFileBrowser()
+                    persistSessionAsync()
+                    toast("Disimpan: ${f.name}")
+                    if (_settings.value.previewMode == LivePreviewMode.ON_SAVE && server.isRunning) {
+                        schedulePreviewReload()
+                    }
                 }
-            }
-            repo.clearDraft(tab.id)
-            _lastSaveStatus.value = "Tersimpan (${f.name})"
-            addOrUpdateRecent(
-                FileRecord(
-                    name = f.name,
-                    path = f.absolutePath,
-                    source = FileSource.INTERNAL,
-                    sizeBytes = f.length(),
-                    lastModified = f.lastModified(),
-                    encoding = tab.encoding,
-                )
-            )
-            refreshFileBrowser()
-            persistSessionAsync()
-            toast("Disimpan: ${f.name}")
-            if (_settings.value.previewMode == LivePreviewMode.ON_SAVE && server.isRunning) {
-                schedulePreviewReload()
             }
             return
         }
@@ -674,8 +800,19 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                     next
                 }
                 _tabs.update { list ->
-                    list.map { if (it.path == record.path) it.copy(path = newPath, fileName = actualName) else it }
+                    list.map {
+                        if (it.path == record.path) {
+                            val det = LanguageDetector.detect(actualName, it.content)
+                            it.copy(
+                                path = newPath,
+                                fileName = actualName,
+                                detectedLanguage = det.language,
+                                detectionConfidence = det.confidence,
+                            )
+                        } else it
+                    }
                 }
+                persistSessionAsync()
                 refreshFileBrowser()
                 toast("Diubah ke $actualName")
             }.onFailure { toast("Gagal rename: ${it.message}") }
@@ -706,6 +843,10 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 repo.saveRecents(next)
                 next
             }
+            _tabs.update { list ->
+                list.map { if (it.path == record.path) it.copy(path = null, savedContent = "") else it }
+            }
+            persistSessionAsync()
             refreshFileBrowser()
             toast("Dihapus: ${record.name}")
         }
@@ -758,6 +899,30 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
             val next = _projects.value.filterNot { it.id == project.id }
             repo.saveProjects(next)
             _projects.value = next
+            val rootPrefix = if (project.source == FileSource.INTERNAL) {
+                File(project.rootPath).absolutePath.trimEnd('/') + "/"
+            } else null
+            _tabs.update { list ->
+                list.map { tab ->
+                    val inProject = tab.projectId == project.id ||
+                        (rootPrefix != null && tab.path != null && (tab.path == project.rootPath || tab.path.startsWith(rootPrefix)))
+                    if (inProject) tab.copy(path = null, savedContent = "", projectId = null) else tab
+                }
+            }
+            _recents.update { list ->
+                val filtered = list.filterNot { rec ->
+                    rec.projectId == project.id ||
+                        (rootPrefix != null && (rec.path == project.rootPath || rec.path.startsWith(rootPrefix)))
+                }
+                repo.saveRecents(filtered)
+                filtered
+            }
+            if (_previewProjectRoot.value == project.rootPath) {
+                stopLocalServer()
+                _previewProjectRoot.value = null
+                _previewHtmlFiles.value = emptyList()
+            }
+            persistSessionAsync()
             refreshFileBrowser()
             toast("Proyek dihapus: ${project.name}")
         }
@@ -842,12 +1007,15 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateToInternalRoot() {
-        _fileBrowser.value = FileBrowserState(
-            currentPath = repo.workspaceRoot.absolutePath,
-            source = FileSource.INTERNAL,
-            breadcrumbs = listOf("Workspace" to repo.workspaceRoot.absolutePath),
-            entries = repo.listInternalEntries(repo.workspaceRoot),
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = repo.listInternalEntries(repo.workspaceRoot)
+            _fileBrowser.value = FileBrowserState(
+                currentPath = repo.workspaceRoot.absolutePath,
+                source = FileSource.INTERNAL,
+                breadcrumbs = listOf("Workspace" to repo.workspaceRoot.absolutePath),
+                entries = entries,
+            )
+        }
     }
 
     fun updateBrowserFilter(search: String? = null, ext: String? = null, sort: FileSortMode? = null) {
@@ -877,9 +1045,131 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
             toast("Buat folder langsung di penyimpanan internal")
             return
         }
-        repo.createInternalFolder(File(cur.currentPath), name)
-        refreshFileBrowser()
-        toast("Folder dibuat: $name")
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.createInternalFolder(File(cur.currentPath), name)
+            refreshFileBrowser()
+            toast("Folder dibuat: $name")
+        }
+    }
+
+    fun renameBrowserEntry(entry: FileBrowserEntry, newName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.renameEntry(entry.path, entry.source, newName)
+                .onSuccess { newPath ->
+                    val actualName = if (entry.source == FileSource.INTERNAL) {
+                        File(newPath).name.ifBlank { newName.trim() }
+                    } else {
+                        newName.trim()
+                    }
+                    _recents.update { list ->
+                        val next = list.map {
+                            if (it.path == entry.path) it.copy(path = newPath, name = actualName, extension = actualName.substringAfterLast('.', "").lowercase()) else it
+                        }
+                        repo.saveRecents(next)
+                        next
+                    }
+                    _tabs.update { list ->
+                        list.map {
+                            if (it.path == entry.path) {
+                                val det = LanguageDetector.detect(actualName, it.content)
+                                it.copy(
+                                    path = newPath,
+                                    fileName = actualName,
+                                    detectedLanguage = det.language,
+                                    detectionConfidence = det.confidence,
+                                )
+                            } else it
+                        }
+                    }
+                    persistSessionAsync()
+                    refreshFileBrowser()
+                    toast("Diubah ke $actualName")
+                }
+                .onFailure { toast("Gagal: ${it.message}") }
+        }
+    }
+
+    fun deleteBrowserEntry(entry: FileBrowserEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteEntry(entry.path, entry.source)
+            _recents.update { list ->
+                val next = list.filterNot { it.path == entry.path }
+                repo.saveRecents(next)
+                next
+            }
+            _tabs.update { list ->
+                list.map { if (it.path == entry.path) it.copy(path = null, savedContent = "") else it }
+            }
+            persistSessionAsync()
+            refreshFileBrowser()
+            toast("Dihapus: ${entry.name}")
+        }
+    }
+
+    fun deleteSelectedBrowserEntries() {
+        val state = _fileBrowser.value
+        val selected = state.selectedPaths.toList()
+        val entries = state.entries.filter { it.path in selected }
+        viewModelScope.launch(Dispatchers.IO) {
+            entries.forEach { e ->
+                repo.deleteEntry(e.path, e.source)
+            }
+            val removedPaths = entries.map { it.path }.toSet()
+            _recents.update { list ->
+                val next = list.filterNot { it.path in removedPaths }
+                repo.saveRecents(next)
+                next
+            }
+            _tabs.update { list ->
+                list.map { if (it.path in removedPaths) it.copy(path = null, savedContent = "") else it }
+            }
+            persistSessionAsync()
+            clearBrowserSelection()
+            refreshFileBrowser()
+            toast("${entries.size} item dihapus")
+        }
+    }
+
+    fun duplicateBrowserEntry(entry: FileBrowserEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.duplicateInternalFile(entry.path)
+                .onSuccess { copy ->
+                    refreshFileBrowser()
+                    toast("Diduplikasi: ${copy.name}")
+                }
+                .onFailure { toast("Gagal: ${it.message}") }
+        }
+    }
+
+    fun copyOrMoveBrowserEntry(srcPath: String, destDirPath: String, move: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.copyOrMoveInternal(srcPath, File(destDirPath), move)
+                .onSuccess { moved ->
+                    if (move) {
+                        _tabs.update { list ->
+                            list.map { if (it.path == srcPath) it.copy(path = moved.absolutePath, fileName = moved.name) else it }
+                        }
+                        _recents.update { list ->
+                            val next = list.map { if (it.path == srcPath) it.copy(path = moved.absolutePath, name = moved.name) else it }
+                            repo.saveRecents(next)
+                            next
+                        }
+                        persistSessionAsync()
+                    }
+                    refreshFileBrowser()
+                    toast(if (move) "Dipindahkan" else "Disalin")
+                }
+                .onFailure { toast("Gagal: ${it.message}") }
+        }
+    }
+
+    fun shareBrowserEntry(entry: FileBrowserEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = repo.readFileText(entry.path, entry.source).getOrDefault("")
+            withContext(Dispatchers.Main) {
+                shareFileOrText(entry.name, text, entry.path, entry.source)
+            }
+        }
     }
 
     fun toggleFavoriteFolder(name: String, path: String, source: FileSource) {
@@ -895,47 +1185,71 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Localhost Preview Server ----
     fun preparePreviewForActiveTabOrProject(projectRootOverride: String? = null) {
         val tab = activeTab
-        val rootDir = when {
-            projectRootOverride != null -> File(projectRootOverride)
-            tab?.projectId != null -> _projects.value.firstOrNull { it.id == tab.projectId }?.let { File(it.rootPath) }
-            tab?.path != null && tab.source == FileSource.INTERNAL -> File(tab.path).parentFile
-            _previewProjectRoot.value != null -> File(_previewProjectRoot.value!!)
-            _projects.value.isNotEmpty() -> File(_projects.value.first().rootPath)
-            else -> repo.scratchRoot
-        } ?: repo.scratchRoot
+        viewModelScope.launch(Dispatchers.IO) {
+            // Ensure dirty active file is written before serving preview
+            if (projectRootOverride == null && tab != null && tab.path != null && tab.isDirty) {
+                repo.writeFileText(tab.path, tab.source, tab.content, tab.encoding).onSuccess {
+                    _tabs.update { list ->
+                        list.map { if (it.id == tab.id) it.copy(savedContent = tab.content, lastSavedAt = System.currentTimeMillis()) else it }
+                    }
+                    repo.clearDraft(tab.id)
+                }
+            }
 
-        val htmlFiles = repo.listHtmlFiles(rootDir)
-        _previewProjectRoot.value = rootDir.absolutePath
-        _previewHtmlFiles.value = htmlFiles
-        val entry = when {
-            tab?.path != null && tab.source == FileSource.INTERNAL &&
-                (tab.extension == "html" || tab.extension == "htm") &&
-                File(tab.path).parentFile?.canonicalPath == rootDir.canonicalPath -> tab.fileName
-            htmlFiles.contains("index.html") -> "index.html"
-            htmlFiles.isNotEmpty() -> htmlFiles.first()
-            else -> _settings.value.previewDefaultFile
+            // Support previewing unsaved scratch HTML tab directly
+            if (projectRootOverride == null && tab != null && tab.path == null &&
+                tab.activeLanguage == CodeLanguage.HTML && tab.content.isNotBlank()
+            ) {
+                val scratchDir = File(getApplication<Application>().cacheDir, "preview_scratch").apply { mkdirs() }
+                val indexFile = File(scratchDir, "index.html")
+                repo.atomicWriteFile(indexFile, tab.content, tab.encoding)
+                startLocalServerInternal(scratchDir, "index.html")
+                return@launch
+            }
+
+            val rootDir = when {
+                projectRootOverride != null -> File(projectRootOverride)
+                tab?.projectId != null -> _projects.value.firstOrNull { it.id == tab.projectId }?.let { File(it.rootPath) }
+                tab?.path != null && tab.source == FileSource.INTERNAL -> File(tab.path).parentFile
+                _previewProjectRoot.value != null -> File(_previewProjectRoot.value!!)
+                _projects.value.isNotEmpty() -> File(_projects.value.first().rootPath)
+                else -> repo.scratchRoot
+            } ?: repo.scratchRoot
+
+            val htmlFiles = repo.listHtmlFiles(rootDir)
+            val entry = when {
+                tab?.path != null && tab.source == FileSource.INTERNAL &&
+                    (tab.extension == "html" || tab.extension == "htm") &&
+                    File(tab.path).parentFile?.canonicalPath == rootDir.canonicalPath -> tab.fileName
+                htmlFiles.contains("index.html") -> "index.html"
+                htmlFiles.isNotEmpty() -> htmlFiles.first()
+                else -> _settings.value.previewDefaultFile
+            }
+            startLocalServerInternal(rootDir, entry)
         }
-        startLocalServer(rootDir.absolutePath, entry)
     }
 
     fun startLocalServer(rootPath: String, entryFile: String = "index.html") {
         viewModelScope.launch(Dispatchers.IO) {
-            val dir = File(rootPath)
-            val htmls = repo.listHtmlFiles(dir)
-            _previewProjectRoot.value = dir.absolutePath
-            _previewHtmlFiles.value = htmls
-            val res = server.start(dir, entryFile)
-            res.onSuccess { url ->
-                _serverState.value = PreviewServerState.Running(
-                    url = url,
-                    port = server.port,
-                    rootPath = dir.absolutePath,
-                    activeFile = entryFile,
-                )
-                _previewReloadSignal.update { it + 1 }
-            }.onFailure { err ->
-                _serverState.value = PreviewServerState.Error(err.message ?: "Server failed")
-            }
+            startLocalServerInternal(File(rootPath), entryFile)
+        }
+    }
+
+    private fun startLocalServerInternal(dir: File, entryFile: String) {
+        val htmls = repo.listHtmlFiles(dir)
+        _previewProjectRoot.value = dir.absolutePath
+        _previewHtmlFiles.value = htmls
+        val res = server.start(dir, entryFile)
+        res.onSuccess { url ->
+            _serverState.value = PreviewServerState.Running(
+                url = url,
+                port = server.port,
+                rootPath = dir.absolutePath,
+                activeFile = entryFile,
+            )
+            _previewReloadSignal.update { it + 1 }
+        }.onFailure { err ->
+            _serverState.value = PreviewServerState.Error(err.message ?: "Server failed")
         }
     }
 

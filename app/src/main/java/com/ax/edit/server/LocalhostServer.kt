@@ -77,7 +77,13 @@ class LocalhostServer {
             }
         }
 
-        val entrySuffix = if (defaultFile.isBlank() || defaultFile == "index.html") "" else defaultFile
+        val entrySuffix = if (defaultFile.isBlank() || defaultFile == "index.html") {
+            ""
+        } else {
+            defaultFile.split('/').joinToString("/") { seg ->
+                java.net.URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+            }
+        }
         "http://127.0.0.1:$port/$entrySuffix"
     }
 
@@ -125,11 +131,11 @@ class LocalhostServer {
 
                 val targetFile = resolveSafeFile(canonicalRoot, decoded, defaultFile)
                 if (targetFile == null) {
-                    sendText(out, 403, "Forbidden", "Access denied")
+                    sendHtmlError(out, 403, "Forbidden", "Akses ditolak untuk path: ${escapeHtml(decoded)}")
                     return
                 }
                 if (!targetFile.exists() || !targetFile.isFile) {
-                    sendText(out, 404, "Not Found", "File not found: $decoded")
+                    sendHtmlError(out, 404, "File Not Found", "File tidak ditemukan: ${escapeHtml(decoded.ifBlank { "/$defaultFile" })}")
                     return
                 }
 
@@ -159,6 +165,30 @@ class LocalhostServer {
         } catch (_: Exception) {
             // Client closed early or timed out
         }
+    }
+
+    private fun escapeHtml(text: String): String =
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+    private fun sendHtmlError(out: BufferedOutputStream, code: Int, title: String, message: String) {
+        val html = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<style>body{margin:0;padding:24px;background:#090909;color:#fff;font-family:system-ui,sans-serif}
+.box{border:1px solid #303030;background:#141414;padding:20px;border-radius:10px;max-width:480px}
+code{color:#a6a6a6;word-break:break-all}</style></head>
+<body><div class="box"><h2>$code — $title</h2><p><code>$message</code></p></div></body></html>"""
+        val bytes = html.toByteArray(Charsets.UTF_8)
+        val header = buildString {
+            append("HTTP/1.1 $code $title\r\n")
+            append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Content-Length: ${bytes.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
     }
 
     private fun sendText(out: BufferedOutputStream, code: Int, reason: String, body: String) {

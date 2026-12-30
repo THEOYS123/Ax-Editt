@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,9 +88,9 @@ fun GlobalSearchScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AxBadge(s.caseSensitive, inverted = caseSensitive, modifier = Modifier.clickable { caseSensitive = !caseSensitive })
-                AxBadge(s.wholeWord, inverted = wholeWord, modifier = Modifier.clickable { wholeWord = !wholeWord })
-                AxBadge(s.useRegex, inverted = useRegex, modifier = Modifier.clickable { useRegex = !useRegex })
+                AxBadge(s.caseSensitive, inverted = caseSensitive, modifier = Modifier.minimumInteractiveComponentSize().clickable { caseSensitive = !caseSensitive })
+                AxBadge(s.wholeWord, inverted = wholeWord, modifier = Modifier.minimumInteractiveComponentSize().clickable { wholeWord = !wholeWord })
+                AxBadge(s.useRegex, inverted = useRegex, modifier = Modifier.minimumInteractiveComponentSize().clickable { useRegex = !useRegex })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(

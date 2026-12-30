@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -181,12 +182,7 @@ fun FileManagerScreen(
                                 onClick = {
                                     showOverflow = false
                                     if (state.source == FileSource.INTERNAL) {
-                                        vm.repo.copyOrMoveInternal(src, File(state.currentPath), isMove)
-                                            .onSuccess {
-                                                vm.refreshFileBrowser()
-                                                vm.toast(if (isMove) "Dipindahkan" else "Disalin")
-                                            }
-                                            .onFailure { vm.toast("Gagal: ${it.message}") }
+                                        vm.copyOrMoveBrowserEntry(src, state.currentPath, isMove)
                                     }
                                     clipboardPath = null
                                 },
@@ -214,6 +210,7 @@ fun FileManagerScreen(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (idx == state.breadcrumbs.lastIndex) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { vm.navigateBreadcrumb(idx) }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -246,13 +243,15 @@ fun FileManagerScreen(
                     favFolders.forEach { fav ->
                         AxBadge(
                             text = "★ ${fav.name}",
-                            modifier = Modifier.clickable {
-                                if (fav.source == FileSource.INTERNAL) {
-                                    vm.navigateToFolder(
-                                        FileBrowserEntry(fav.name, fav.path, true, 0, 0, "", FileSource.INTERNAL)
-                                    )
-                                }
-                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    if (fav.source == FileSource.INTERNAL) {
+                                        vm.navigateToFolder(
+                                            FileBrowserEntry(fav.name, fav.path, true, 0, 0, "", FileSource.INTERNAL)
+                                        )
+                                    }
+                                },
                         )
                     }
                 }
@@ -260,14 +259,18 @@ fun FileManagerScreen(
                     AxBadge(
                         text = if (ext == "ALL") s.allFiles else ".$ext",
                         inverted = state.extensionFilter == ext,
-                        modifier = Modifier.clickable { vm.updateBrowserFilter(ext = ext) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { vm.updateBrowserFilter(ext = ext) },
                     )
                 }
                 listOf(FileSortMode.NAME to s.sortName, FileSortMode.DATE to s.sortDate, FileSortMode.SIZE to s.sortSize).forEach { (m, l) ->
                     AxBadge(
                         text = l,
                         inverted = state.sortMode == m,
-                        modifier = Modifier.clickable { vm.updateBrowserFilter(sort = m) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { vm.updateBrowserFilter(sort = m) },
                     )
                 }
             }
@@ -285,14 +288,7 @@ fun FileManagerScreen(
             ) {
                 Text("${state.selectedPaths.size} selected", style = MaterialTheme.typography.labelMedium)
                 Row {
-                    TextButton(onClick = {
-                        state.selectedPaths.forEach { p ->
-                            val e = state.entries.firstOrNull { it.path == p }
-                            if (e != null) vm.repo.deleteEntry(e.path, e.source)
-                        }
-                        vm.clearBrowserSelection()
-                        vm.refreshFileBrowser()
-                    }) { Text(s.delete) }
+                    TextButton(onClick = { vm.deleteSelectedBrowserEntries() }) { Text(s.delete) }
                     TextButton(onClick = { vm.clearBrowserSelection() }) { Text(s.cancel) }
                 }
             }
@@ -363,24 +359,20 @@ fun FileManagerScreen(
                                         if (!entry.isDirectory) {
                                             DropdownMenuItem(text = { Text(s.duplicate) }, onClick = {
                                                 menuOpen = false
-                                                vm.repo.duplicateInternalFile(entry.path).onSuccess { vm.refreshFileBrowser(); vm.toast("Diduplikasi: ${it.name}") }
+                                                vm.duplicateBrowserEntry(entry)
                                             })
                                         }
                                     }
                                     if (!entry.isDirectory) {
                                         DropdownMenuItem(text = { Text(s.share) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
                                             menuOpen = false
-                                            val text = vm.repo.readFileText(entry.path, entry.source).getOrDefault("")
-                                            vm.shareFileOrText(entry.name, text, entry.path, entry.source)
+                                            vm.shareBrowserEntry(entry)
                                         })
                                     }
                                     DropdownMenuItem(text = { Text(s.delete) }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
                                         menuOpen = false
                                         if (settings.confirmBeforeDelete) deleteTarget = entry
-                                        else {
-                                            vm.repo.deleteEntry(entry.path, entry.source)
-                                            vm.refreshFileBrowser()
-                                        }
+                                        else vm.deleteBrowserEntry(entry)
                                     })
                                 }
                             }
@@ -434,9 +426,7 @@ fun FileManagerScreen(
             cancelText = s.cancel,
             onConfirm = { newName ->
                 renameTarget = null
-                vm.repo.renameEntry(t.path, t.source, newName)
-                    .onSuccess { vm.refreshFileBrowser(); vm.toast("Diubah ke $newName") }
-                    .onFailure { vm.toast("Gagal: ${it.message}") }
+                vm.renameBrowserEntry(t, newName)
             },
             onDismiss = { renameTarget = null },
         )
@@ -450,8 +440,7 @@ fun FileManagerScreen(
             cancelText = s.cancel,
             onConfirm = {
                 deleteTarget = null
-                vm.repo.deleteEntry(t.path, t.source)
-                vm.refreshFileBrowser()
+                vm.deleteBrowserEntry(t)
             },
             onDismiss = { deleteTarget = null },
         )

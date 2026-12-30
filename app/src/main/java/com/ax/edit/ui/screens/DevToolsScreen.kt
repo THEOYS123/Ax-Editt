@@ -6,6 +6,7 @@ import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -71,6 +73,10 @@ fun DevToolsScreen(
     var activeTool by remember { mutableStateOf<DevToolId?>(null) }
     var selectedCategory by remember { mutableStateOf("ALL") }
 
+    BackHandler(enabled = activeTool != null) {
+        activeTool = null
+    }
+
     if (activeTool == null) {
         val categories = remember { listOf("ALL") + DevToolId.entries.map { it.category }.distinct() }
         val tools = remember(selectedCategory) {
@@ -98,7 +104,9 @@ fun DevToolsScreen(
                     AxBadge(
                         text = if (cat == "ALL") s.allFiles else cat,
                         inverted = selectedCategory == cat,
-                        modifier = Modifier.clickable { selectedCategory = cat },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { selectedCategory = cat },
                     )
                 }
             }
@@ -184,21 +192,21 @@ fun DevToolsScreen(
                     DevToolId.CASE_CONVERTER -> {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("UPPER", "lower", "Title Case", "camelCase", "snake_case", "kebab-case").forEach { m ->
-                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.clickable { modeOption = m })
+                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.minimumInteractiveComponentSize().clickable { modeOption = m })
                             }
                         }
                     }
                     DevToolId.LINE_SORTER -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("ASC", "DESC").forEach { m ->
-                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.clickable { modeOption = m })
+                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.minimumInteractiveComponentSize().clickable { modeOption = m })
                             }
                         }
                     }
                     DevToolId.ENCODING_CONVERTER -> {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("UTF-8", "ISO-8859-1", "US-ASCII", "UTF-16").forEach { m ->
-                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.clickable { modeOption = m })
+                                AxBadge(m, inverted = modeOption == m, modifier = Modifier.minimumInteractiveComponentSize().clickable { modeOption = m })
                             }
                         }
                     }

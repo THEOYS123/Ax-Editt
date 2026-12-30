@@ -1,11 +1,16 @@
 package com.ax.edit
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.ax.edit.data.CodeLanguage
+import com.ax.edit.data.EditorTab
 import com.ax.edit.data.FileSource
 import com.ax.edit.data.PreferencesStore
 import com.ax.edit.data.ProjectTemplates
 import com.ax.edit.data.WorkspaceRepository
+import com.ax.edit.ui.AppStartGate
+import com.ax.edit.ui.AxViewModel
 import com.example.R
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,5 +78,42 @@ class AxEditRobolectricTest {
 
         val zip = repo.exportDirectoryToZip(File(proj.rootPath), "TestWeb.zip").getOrThrow()
         assertTrue(zip.exists() && zip.length() > 0)
+    }
+
+    @Test
+    fun sessionTabsPersistSelectionAndManualLanguage() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = WorkspaceRepository(context)
+        val tab = EditorTab(
+            id = "tab-1",
+            fileName = "index.html",
+            content = "<h1>Ax-Edit</h1>",
+            savedContent = "<h1>Ax-Edit</h1>",
+            cursorIndex = 4,
+            selectionEnd = 11,
+            detectedLanguage = CodeLanguage.HTML,
+            manualLanguage = CodeLanguage.XML,
+        )
+        repo.saveSessionTabs(listOf(tab), tab.id)
+        val (restored, activeId) = repo.loadSessionTabs()
+        assertEquals("tab-1", activeId)
+        assertEquals(1, restored.size)
+        assertEquals(4, restored.first().cursorIndex)
+        assertEquals(11, restored.first().selectionEnd)
+        assertEquals(CodeLanguage.XML, restored.first().manualLanguage)
+        assertEquals(CodeLanguage.XML, restored.first().activeLanguage)
+    }
+
+    @Test
+    fun welcomeShowsOnFreshLaunchEvenAfterPreviouslySeen() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = PreferencesStore(app)
+        store.markWelcomeSeen()
+        assertTrue(store.settingsFlow.first().hasSeenWelcome)
+
+        val vm = AxViewModel(app)
+        assertEquals(AppStartGate.ShowWelcome, vm.startGate.value)
+        vm.onWelcomeFinished()
+        assertEquals(AppStartGate.Ready, vm.startGate.value)
     }
 }

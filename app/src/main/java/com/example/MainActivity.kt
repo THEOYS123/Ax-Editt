@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -71,7 +72,8 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingIncomingUri: Uri? = null
+    private var pendingIncomingUri by mutableStateOf<Uri?>(null)
+    private var appViewModel: AxViewModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,11 +83,13 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val vm: AxViewModel = viewModel()
+            appViewModel = vm
             val settings by vm.settings.collectAsState()
             val startGate by vm.startGate.collectAsState()
 
-            LaunchedEffect(pendingIncomingUri) {
-                pendingIncomingUri?.let { uri ->
+            LaunchedEffect(pendingIncomingUri, startGate) {
+                val uri = pendingIncomingUri
+                if (uri != null && startGate == AppStartGate.Ready) {
                     vm.openSafDocument(uri)
                     pendingIncomingUri = null
                 }
@@ -116,6 +120,11 @@ class MainActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_VIEW) {
             pendingIncomingUri = intent.data
         }
+    }
+
+    override fun onPause() {
+        appViewModel?.flushPendingSaves()
+        super.onPause()
     }
 }
 
@@ -218,7 +227,12 @@ private fun AxEditAppShell(vm: AxViewModel) {
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
             NavHost(
                 navController = navController,
                 startDestination = "dashboard",

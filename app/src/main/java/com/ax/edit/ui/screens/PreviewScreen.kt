@@ -3,11 +3,14 @@ package com.ax.edit.ui.screens
 import android.annotation.SuppressLint
 import android.os.Build
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +39,9 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -95,6 +102,12 @@ fun PreviewScreen(
     var isFullscreen by remember { mutableStateOf(settings.previewFullscreenDefault) }
     var showFilePicker by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var showConsole by remember { mutableStateOf(false) }
+    var consoleLogs by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    BackHandler(enabled = isFullscreen) {
+        isFullscreen = false
+    }
 
     LaunchedEffect(Unit) {
         if (serverState is PreviewServerState.Stopped) {
@@ -186,7 +199,9 @@ fun PreviewScreen(
                 Box {
                     AxBadge(
                         text = if (s.code == "en") settings.previewMode.labelEn else settings.previewMode.labelId,
-                        modifier = Modifier.clickable { showModeMenu = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { showModeMenu = true },
                     )
                     DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
                         LivePreviewMode.entries.forEach { mode ->
@@ -204,7 +219,9 @@ fun PreviewScreen(
                     Box {
                         AxBadge(
                             text = "HTML ▾",
-                            modifier = Modifier.clickable { showFilePicker = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { showFilePicker = true },
                         )
                         DropdownMenu(expanded = showFilePicker, onDismissRequest = { showFilePicker = false }) {
                             htmlFiles.forEach { rel ->
@@ -256,6 +273,16 @@ fun PreviewScreen(
                     (serverState as? PreviewServerState.Running)?.let { vm.openExternalUrl(it.url) }
                 }) {
                     Icon(Icons.Outlined.OpenInBrowser, contentDescription = s.openInBrowser)
+                }
+                IconButton(
+                    onClick = { showConsole = !showConsole },
+                    modifier = Modifier.testTag("preview_console_toggle"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Terminal,
+                        contentDescription = "Console (${consoleLogs.size})",
+                        tint = if (showConsole) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             HorizontalDivider(color = border)
@@ -323,6 +350,15 @@ fun PreviewScreen(
                                         this.settings.setSupportZoom(true)
                                         this.settings.builtInZoomControls = true
                                         this.settings.displayZoomControls = false
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+                                                if (msg != null) {
+                                                    val line = "[${msg.messageLevel().name}] ${msg.message()} (:${msg.lineNumber()})"
+                                                    consoleLogs = (consoleLogs + line).takeLast(60)
+                                                }
+                                                return true
+                                            }
+                                        }
                                         webViewClient = object : WebViewClient() {
                                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                                 isLoading = true
@@ -371,14 +407,16 @@ fun PreviewScreen(
                                                 view: WebView?,
                                                 request: WebResourceRequest?,
                                             ): Boolean {
-                                                val host = request?.url?.host ?: return true
-                                                // Only allow navigating inside loopback inside preview WebView
-                                                return if (host == "127.0.0.1" || host == "localhost") {
-                                                    false
-                                                } else {
-                                                    request.url?.toString()?.let { vm.openExternalUrl(it) }
-                                                    true
+                                                val uri = request?.url ?: return true
+                                                val scheme = uri.scheme?.lowercase() ?: return true
+                                                val host = uri.host
+                                                if ((scheme == "http" || scheme == "https") && (host == "127.0.0.1" || host == "localhost")) {
+                                                    return false
                                                 }
+                                                if (scheme == "http" || scheme == "https") {
+                                                    vm.openExternalUrl(uri.toString())
+                                                }
+                                                return true
                                             }
                                         }
                                         webViewRef = this
@@ -431,6 +469,7 @@ fun PreviewScreen(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(12.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
                         .border(1.dp, border, RoundedCornerShape(8.dp))
@@ -438,6 +477,57 @@ fun PreviewScreen(
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Outlined.FullscreenExit, contentDescription = s.exitFullscreen)
+                }
+            }
+        }
+
+        if (!isFullscreen && showConsole) {
+            HorizontalDivider(color = border)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Console (${consoleLogs.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconButton(onClick = { consoleLogs = emptyList() }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear console", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (consoleLogs.isEmpty()) {
+                        Text(
+                            "No console messages yet.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        consoleLogs.forEach { line ->
+                            Text(
+                                line,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             }
         }

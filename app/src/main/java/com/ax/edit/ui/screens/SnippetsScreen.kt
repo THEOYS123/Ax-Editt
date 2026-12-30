@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.ax.edit.data.CodeLanguage
 import com.ax.edit.data.SnippetItem
 import com.ax.edit.ui.AxViewModel
 import com.ax.edit.ui.components.AxBadge
@@ -129,7 +131,9 @@ fun SnippetsScreen(
                     AxBadge(
                         text = if (cat == "ALL") s.allFiles else cat,
                         inverted = selectedCategory == cat,
-                        modifier = Modifier.clickable { selectedCategory = cat },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { selectedCategory = cat },
                     )
                 }
             }
@@ -181,7 +185,8 @@ fun SnippetsScreen(
                         ) {
                             TextButton(onClick = {
                                 if (vm.activeTab == null) {
-                                    vm.createNewScratchTab("snippet.${item.language.lowercase().take(4)}", item.code)
+                                    val ext = CodeLanguage.fromName(item.language)?.extensions?.firstOrNull() ?: "txt"
+                                    vm.createNewScratchTab("snippet.$ext", item.code)
                                 } else {
                                     vm.insertAtCursor(item.code)
                                 }

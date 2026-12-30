@@ -7,9 +7,10 @@ import com.ax.edit.data.LanguageDetectionResult
 object LanguageDetector {
 
     fun detect(fileName: String?, content: String): LanguageDetectionResult {
-        val ext = fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        val cleanName = fileName?.trim().orEmpty()
+        val ext = cleanName.substringAfterLast('.', "").takeIf { cleanName.contains('.') }?.lowercase().orEmpty()
 
-        // 1. Strong file extension match (except generic txt/empty)
+        // 1. Strong file extension match (except generic txt/log/conf)
         if (ext.isNotEmpty() && ext != "txt" && ext != "log" && ext != "conf") {
             val byExt = CodeLanguage.fromExtension(ext)
             if (byExt != null && byExt != CodeLanguage.PLAIN_TEXT) {
@@ -73,11 +74,12 @@ object LanguageDetector {
         }
 
         // HTML / XML
-        if (Regex("""<(head|body|div|span|section|main|script|style|meta|link|button|form|h[1-6])[\s>/]""", RegexOption.IGNORE_CASE).containsMatchIn(sample)) {
-            add(CodeLanguage.HTML, 6)
+        val hasHtmlTags = Regex("""<(head|body|div|span|section|main|script|style|meta|link|button|form|h[1-6]|p|a|ul|li|table)[\s>/]""", RegexOption.IGNORE_CASE).containsMatchIn(sample)
+        if (hasHtmlTags) {
+            add(CodeLanguage.HTML, 7)
         }
         if (Regex("""</[a-zA-Z][\w:-]*>""").containsMatchIn(sample)) {
-            add(CodeLanguage.HTML, 2)
+            add(CodeLanguage.HTML, 3)
             add(CodeLanguage.XML, 3)
         }
         if (Regex("""<svg[\s>]|xmlns=""", RegexOption.IGNORE_CASE).containsMatchIn(sample)) {
@@ -92,11 +94,12 @@ object LanguageDetector {
             if (hasTsTypes) add(CodeLanguage.TSX, 8) else add(CodeLanguage.JSX, 8)
         }
 
-        // CSS
-        if (Regex("""[.#@]?[a-zA-Z_-][\w\s,.:#>*()\-]*\{\s*[a-zA-Z-]+\s*:[^;}]+;""").containsMatchIn(sample)) {
-            add(CodeLanguage.CSS, 6)
+        // CSS (only strongly score when not inside full HTML tags with <style>)
+        val cssRuleMatch = Regex("""[.#@]?[a-zA-Z_-][\w\s,.:#>*()\-]*\{\s*[a-zA-Z-]+\s*:[^;}]+;""").containsMatchIn(sample)
+        if (cssRuleMatch && !Regex("""<(html|head|body|div|section|main)[\s>]""", RegexOption.IGNORE_CASE).containsMatchIn(sample)) {
+            add(CodeLanguage.CSS, 7)
         }
-        if (Regex("""@(media|keyframes|import|charset|root)\b""").containsMatchIn(sample)) {
+        if (Regex("""@(media|keyframes|import|charset|root)\b""").containsMatchIn(sample) && !hasHtmlTags) {
             add(CodeLanguage.CSS, 4)
         }
 
@@ -191,7 +194,7 @@ object LanguageDetector {
         }
 
         // YAML
-        if (Regex("""(?m)^[a-zA-Z_][\w-]*:\s+.*$""").findAll(sample).count() >= 3 && !sample.contains(";")) {
+        if (Regex("""(?m)^[a-zA-Z_][\w-]*:\s+.*$""").findAll(sample).count() >= 3 && !sample.contains(";") && !sample.contains("{")) {
             add(CodeLanguage.YAML, 5)
         }
 

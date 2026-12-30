@@ -55,6 +55,20 @@ class AxEditEngineUnitTest {
         assertEquals(CodeLanguage.KOTLIN, LanguageDetector.detect(null, "data class User(val name: String)\nfun greet() = println(\"hi\")").language)
         assertEquals(CodeLanguage.CSS, LanguageDetector.detect(null, "body { background: #090909; color: #fff; }").language)
         assertEquals(CodeLanguage.PLAIN_TEXT, LanguageDetector.detect(null, "just a plain note").language)
+        // HTML with large inline <style> must still detect as HTML
+        val htmlWithInlineCss = """
+            <html>
+            <head><style>
+            body { margin: 0; color: #fff; background: #000; font-size: 14px; }
+            .card { padding: 12px; border: 1px solid #333; display: flex; }
+            </style></head>
+            <body><div><h1>Ax-Edit</h1><p>Hello</p></div></body>
+            </html>
+        """.trimIndent()
+        assertEquals(CodeLanguage.HTML, LanguageDetector.detect("untitled.html", htmlWithInlineCss).language)
+        assertEquals(CodeLanguage.HTML, LanguageDetector.detect("untitled.txt", htmlWithInlineCss).language)
+        // CSS block with colons/braces must not be misdetected as YAML
+        assertEquals(CodeLanguage.CSS, LanguageDetector.detect(null, "h1 {\n  color: red;\n  padding: 8px;\n}").language)
     }
 
     // ---- Syntax Highlighting ----
@@ -137,6 +151,22 @@ class AxEditEngineUnitTest {
         assertEquals(3, stats.cursorColumn)
     }
 
+    @Test
+    fun cursorMovementAndToolbarKeys() {
+        val sample = "abc\ndefg\nhi"
+        assertEquals(1, EditorOperations.moveCursor(sample, 0, "→"))
+        assertEquals(0, EditorOperations.moveCursor(sample, 1, "←"))
+        assertEquals(3, EditorOperations.moveCursor(sample, 0, "End"))
+        assertEquals(0, EditorOperations.moveCursor(sample, 3, "Home"))
+        assertEquals(6, EditorOperations.moveCursor(sample, 2, "↓")) // col 2 on line 2 ("de|fg")
+        assertEquals(2, EditorOperations.moveCursor(sample, 6, "↑")) // col 2 on line 1 ("ab|c")
+        assertEquals(4, EditorOperations.moveCursor(sample, 6, "Home"))
+        assertEquals(8, EditorOperations.moveCursor(sample, 6, "End"))
+
+        val keys = EditorOperations.codingToolbarKeys(CodeLanguage.HTML)
+        assertTrue(keys.containsAll(listOf("Tab", "←", "→", "↑", "↓", "Home", "End")))
+    }
+
     // ---- JsonLite & Developer Tools ----
     @Test
     fun jsonValidateFormatMinify() {
@@ -200,10 +230,35 @@ class AxEditEngineUnitTest {
 
             val badConn = URL("http://127.0.0.1:${server.port}/%2e%2e/${secretOutside.name}").openConnection() as HttpURLConnection
             assertEquals(403, badConn.responseCode)
+            val err403 = badConn.errorStream.bufferedReader().readText()
+            assertTrue(err403.contains("403"))
             badConn.disconnect()
+
+            val notFoundConn = URL("http://127.0.0.1:${server.port}/missing.html").openConnection() as HttpURLConnection
+            assertEquals(404, notFoundConn.responseCode)
+            val err404 = notFoundConn.errorStream.bufferedReader().readText()
+            assertTrue(err404.contains("404"))
+            notFoundConn.disconnect()
         } finally {
             server.stop()
             assertFalse(server.isRunning)
+        }
+    }
+
+    @Test
+    fun localhostServerEncodesFilenamesWithSpaces() {
+        val root = tempFolder.newFolder("space_site")
+        File(root, "my page.html").writeText("<h1>Space File</h1>")
+        val server = LocalhostServer()
+        val urlStr = server.start(root, "my page.html").getOrThrow()
+        try {
+            assertTrue(urlStr.endsWith("/my%20page.html"))
+            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            assertEquals(200, conn.responseCode)
+            assertTrue(conn.inputStream.bufferedReader().readText().contains("Space File"))
+            conn.disconnect()
+        } finally {
+            server.stop()
         }
     }
 }
