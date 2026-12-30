@@ -106,8 +106,14 @@ data class EditorTab(
     val manualLanguage: CodeLanguage? = null,
     val lastSavedAt: Long = 0L,
     val projectId: String? = null,
+    val isLargeFile: Boolean = false,
+    val largeByteSize: Long = 0L,
+    val largeLineCount: Int = 0,
+    val largeIsDirty: Boolean = false,
+    val scrollY: Int = 0,
+    val scrollX: Int = 0,
 ) {
-    val isDirty: Boolean get() = content != savedContent
+    val isDirty: Boolean get() = if (isLargeFile) largeIsDirty else content != savedContent
     val activeLanguage: CodeLanguage get() = manualLanguage ?: detectedLanguage
     val extension: String get() = fileName.substringAfterLast('.', "").lowercase()
 }
@@ -192,6 +198,11 @@ data class AxSettings(
     val hapticFeedback: Boolean = true,
     val restorePreviousSession: Boolean = true,
     val startupScreen: String = "dashboard", // "dashboard" or "editor"
+    val autoHighPerformanceEnabled: Boolean = true,
+    val largeFileThresholdKb: Int = 256,
+    val backgroundIndexingEnabled: Boolean = true,
+    val cacheLimitMb: Int = 32,
+    val welcomeAnimationEnabled: Boolean = true,
 )
 
 data class FavoriteFolder(
@@ -211,6 +222,7 @@ sealed class PreviewServerState {
         val activeFile: String,
         val source: FileSource = FileSource.INTERNAL,
         val rootDisplayName: String = "",
+        val startedAtMillis: Long = System.currentTimeMillis(),
     ) : PreviewServerState()
     data class Error(val message: String) : PreviewServerState()
 }

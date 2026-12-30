@@ -32,12 +32,14 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Terminal
@@ -105,6 +107,7 @@ fun DashboardScreen(
     var extFilter by remember { mutableStateOf("ALL") }
     var sortMode by remember { mutableStateOf(FileSortMode.DATE) }
     var showNewFileDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<FileRecord?>(null) }
     var deleteTarget by remember { mutableStateOf<FileRecord?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -182,12 +185,6 @@ fun DashboardScreen(
                 }
                 Row {
                     IconButton(
-                        onClick = onOpenCommandPalette,
-                        modifier = Modifier.testTag("dashboard_palette_btn"),
-                    ) {
-                        Icon(Icons.Outlined.Terminal, contentDescription = s.commandPalette)
-                    }
-                    IconButton(
                         onClick = { onNavigate("search") },
                         modifier = Modifier.testTag("dashboard_search_btn"),
                     ) {
@@ -199,81 +196,90 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Outlined.Settings, contentDescription = s.settings)
                     }
+                    Box {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.testTag("dashboard_more_menu"),
+                        ) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "More tools")
+                        }
+                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(s.commandPalette) },
+                                leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
+                                onClick = { showMoreMenu = false; onOpenCommandPalette() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Performance Monitor") },
+                                leadingIcon = { Icon(Icons.Outlined.Speed, null) },
+                                onClick = { showMoreMenu = false; onNavigate("performance") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.preview) },
+                                leadingIcon = { Icon(Icons.Outlined.Public, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    vm.preparePreviewForActiveTabOrProject()
+                                    onNavigate("preview")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.fileManager) },
+                                leadingIcon = { Icon(Icons.Outlined.Workspaces, null) },
+                                onClick = { showMoreMenu = false; onNavigate("files") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.snippets) },
+                                leadingIcon = { Icon(Icons.Outlined.Description, null) },
+                                onClick = { showMoreMenu = false; onNavigate("snippets") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.devTools) },
+                                leadingIcon = { Icon(Icons.Outlined.Build, null) },
+                                onClick = { showMoreMenu = false; onNavigate("tools") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("About Ax-Edit") },
+                                leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                onClick = { showMoreMenu = false; onNavigate("about") },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Compact Workspace Stats Bar
-        item {
-            AxPanel(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    StatCell(label = s.recentFiles, value = recents.size.toString(), modifier = Modifier.weight(1f))
-                    StatCell(label = s.projects, value = projects.size.toString(), modifier = Modifier.weight(1f))
-                    StatCell(label = s.lastEdited, value = lastEditedName, modifier = Modifier.weight(1.4f))
-                    StatCell(label = s.storageStatus, value = lastSave, modifier = Modifier.weight(1.2f))
-                }
-            }
-        }
-
-        // Primary Action Grid (New File, Open File, Open Folder, New Project)
+        // Essential Primary Actions (New Project, Open Project, Open File)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PrimaryActionTile(
-                        icon = Icons.Outlined.Add,
-                        label = s.newFile,
+                        icon = Icons.Outlined.CreateNewFolder,
+                        label = s.newProject,
                         inverted = true,
-                        modifier = Modifier.weight(1f).testTag("action_new_file"),
-                        onClick = { showNewFileDialog = true },
+                        modifier = Modifier.weight(1f).testTag("action_new_project"),
+                        onClick = { onNavigate("projects") },
                     )
-                    PrimaryActionTile(
-                        icon = Icons.Outlined.FileOpen,
-                        label = s.openFile,
-                        modifier = Modifier.weight(1f).testTag("action_open_file"),
-                        onClick = onOpenFilePicker,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PrimaryActionTile(
                         icon = Icons.Outlined.FolderOpen,
                         label = s.openFolder,
                         modifier = Modifier.weight(1f).testTag("action_open_folder"),
                         onClick = onOpenFolderPicker,
                     )
-                    PrimaryActionTile(
-                        icon = Icons.Outlined.CreateNewFolder,
-                        label = s.newProject,
-                        modifier = Modifier.weight(1f).testTag("action_new_project"),
-                        onClick = { onNavigate("projects") },
-                    )
                 }
-            }
-        }
-
-        // Quick Tools Strip
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AxSectionHeader(title = s.quickTools)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    QuickChip(Icons.Outlined.Code, s.editor, Modifier.testTag("quick_editor")) { onNavigate("editor") }
-                    QuickChip(Icons.Outlined.Public, s.preview, Modifier.testTag("quick_preview")) {
-                        vm.preparePreviewForActiveTabOrProject()
-                        onNavigate("preview")
-                    }
-                    QuickChip(Icons.Outlined.Description, s.snippets, Modifier.testTag("quick_snippets")) { onNavigate("snippets") }
-                    QuickChip(Icons.Outlined.Build, s.devTools, Modifier.testTag("quick_tools")) { onNavigate("tools") }
-                    QuickChip(Icons.Outlined.Workspaces, s.fileManager, Modifier.testTag("quick_files")) { onNavigate("files") }
-                    QuickChip(Icons.Outlined.Person, s.developerOwner, Modifier.testTag("quick_owner")) { onNavigate("developer") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    PrimaryActionTile(
+                        icon = Icons.Outlined.FileOpen,
+                        label = s.openFile,
+                        modifier = Modifier.weight(1f).testTag("action_open_file"),
+                        onClick = onOpenFilePicker,
+                    )
+                    PrimaryActionTile(
+                        icon = Icons.Outlined.Add,
+                        label = s.newFile,
+                        modifier = Modifier.weight(1f).testTag("action_new_file"),
+                        onClick = { showNewFileDialog = true },
+                    )
                 }
             }
         }

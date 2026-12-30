@@ -48,6 +48,11 @@ class PreferencesStore(private val context: Context) {
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val RESTORE_SESSION = booleanPreferencesKey("restore_session")
         val STARTUP_SCREEN = stringPreferencesKey("startup_screen")
+        val AUTO_HIGH_PERF = booleanPreferencesKey("auto_high_performance")
+        val LARGE_FILE_THRESHOLD_KB = intPreferencesKey("large_file_threshold_kb")
+        val BG_INDEXING = booleanPreferencesKey("background_indexing")
+        val CACHE_LIMIT_MB = intPreferencesKey("cache_limit_mb")
+        val WELCOME_ANIM = booleanPreferencesKey("welcome_animation_enabled")
     }
 
     val settingsFlow: Flow<AxSettings> = context.axDataStore.data.map { prefs ->
@@ -86,6 +91,11 @@ class PreferencesStore(private val context: Context) {
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             restorePreviousSession = prefs[Keys.RESTORE_SESSION] ?: true,
             startupScreen = prefs[Keys.STARTUP_SCREEN] ?: "dashboard",
+            autoHighPerformanceEnabled = prefs[Keys.AUTO_HIGH_PERF] ?: true,
+            largeFileThresholdKb = prefs[Keys.LARGE_FILE_THRESHOLD_KB] ?: 256,
+            backgroundIndexingEnabled = prefs[Keys.BG_INDEXING] ?: true,
+            cacheLimitMb = prefs[Keys.CACHE_LIMIT_MB] ?: 32,
+            welcomeAnimationEnabled = prefs[Keys.WELCOME_ANIM] ?: true,
         )
     }
 
@@ -129,6 +139,11 @@ class PreferencesStore(private val context: Context) {
                 hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
                 restorePreviousSession = prefs[Keys.RESTORE_SESSION] ?: true,
                 startupScreen = prefs[Keys.STARTUP_SCREEN] ?: "dashboard",
+                autoHighPerformanceEnabled = prefs[Keys.AUTO_HIGH_PERF] ?: true,
+                largeFileThresholdKb = prefs[Keys.LARGE_FILE_THRESHOLD_KB] ?: 256,
+                backgroundIndexingEnabled = prefs[Keys.BG_INDEXING] ?: true,
+                cacheLimitMb = prefs[Keys.CACHE_LIMIT_MB] ?: 32,
+                welcomeAnimationEnabled = prefs[Keys.WELCOME_ANIM] ?: true,
             )
             val next = transform(current)
             prefs[Keys.HAS_SEEN_WELCOME] = next.hasSeenWelcome
@@ -162,6 +177,11 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.HAPTIC_FEEDBACK] = next.hapticFeedback
             prefs[Keys.RESTORE_SESSION] = next.restorePreviousSession
             prefs[Keys.STARTUP_SCREEN] = next.startupScreen
+            prefs[Keys.AUTO_HIGH_PERF] = next.autoHighPerformanceEnabled
+            prefs[Keys.LARGE_FILE_THRESHOLD_KB] = next.largeFileThresholdKb.coerceIn(128, 8192)
+            prefs[Keys.BG_INDEXING] = next.backgroundIndexingEnabled
+            prefs[Keys.CACHE_LIMIT_MB] = next.cacheLimitMb.coerceIn(8, 128)
+            prefs[Keys.WELCOME_ANIM] = next.welcomeAnimationEnabled
         }
     }
 

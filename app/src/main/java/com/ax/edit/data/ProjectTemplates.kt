@@ -185,7 +185,7 @@ article p { color: #a6a6a6; font-size: 13px; margin-top: 6px; }""",
     <p class="bio">Membangun aplikasi Android native dan tools pemrograman yang ringan.</p>
     <div class="links">
       <a href="https://github.com/THEOYS123">GitHub</a>
-      <a href="https://t.me/flood1233">Telegram</a>
+      <a href="https://t.me/flood12333">Telegram</a>
     </div>
     <section class="projects">
       <div class="item"><strong>Ax-Edit</strong><span>Advanced Android Code Editor</span></div>
@@ -278,6 +278,79 @@ return [
     'name' => 'Ax-Edit PHP Project',
     'debug' => true,
 ];""",
+            ),
+        ),
+        ProjectTemplate(
+            id = "simple_web_app",
+            name = "Simple Web App",
+            descriptionId = "Aplikasi web multi-halaman (Home, About, Contact, CSS, JS)",
+            descriptionEn = "Multi-page web app (Home, About, Contact, CSS, JS)",
+            mainFile = "index.html",
+            files = mapOf(
+                "index.html" to """<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ax-Edit Web App</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <nav><a href="index.html">Home</a><a href="pages/about.html">About</a><a href="pages/contact.html">Contact</a></nav>
+  <main class="card"><h1>Home</h1><p id="status">Memuat...</p></main>
+  <script src="js/app.js"></script>
+</body>
+</html>""",
+                "pages/about.html" to """<!DOCTYPE html>
+<html lang="id">
+<head><meta charset="UTF-8" /><title>About</title><link rel="stylesheet" href="../css/style.css" /></head>
+<body>
+  <nav><a href="../index.html">Home</a><a href="about.html">About</a><a href="contact.html">Contact</a></nav>
+  <main class="card"><h1>About</h1><p>Halaman nested dengan stylesheet relatif.</p></main>
+</body>
+</html>""",
+                "pages/contact.html" to """<!DOCTYPE html>
+<html lang="id">
+<head><meta charset="UTF-8" /><title>Contact</title><link rel="stylesheet" href="../css/style.css" /></head>
+<body>
+  <nav><a href="../index.html">Home</a><a href="about.html">About</a><a href="contact.html">Contact</a></nav>
+  <main class="card"><h1>Contact</h1><p>GitHub: THEOYS123 • Telegram: @flood12333</p></main>
+</body>
+</html>""",
+                "css/style.css" to """body { margin: 0; font-family: system-ui, sans-serif; background: #090909; color: #fff; padding: 20px; }
+nav { display: flex; gap: 14px; margin-bottom: 20px; }
+nav a { color: #a6a6a6; text-decoration: none; }
+.card { border: 1px solid #303030; background: #141414; border-radius: 12px; padding: 24px; }""",
+                "js/app.js" to """const statusEl = document.getElementById('status');
+if (statusEl) statusEl.textContent = 'Multi-page Localhost Preview aktif!';""",
+            ),
+        ),
+        ProjectTemplate(
+            id = "java_project",
+            name = "Java Project",
+            descriptionId = "Struktur proyek Java dasar (edit saja, tanpa compiler JDK)",
+            descriptionEn = "Basic Java project structure (edit only, no bundled JDK)",
+            mainFile = "src/Main.java",
+            files = mapOf(
+                "src/Main.java" to """public class Main {
+    public static void main(String[] args) {
+        System.out.println("Hello from Ax-Edit Java Project!");
+    }
+}""",
+                "README.md" to "# Java Project\n\nDibuat di Ax-Edit. Catatan: aplikasi tidak menyertakan compiler/runtime JDK.\n",
+            ),
+        ),
+        ProjectTemplate(
+            id = "kotlin_project",
+            name = "Kotlin Project",
+            descriptionId = "Struktur proyek Kotlin dasar (edit saja, tanpa compiler kotlinc)",
+            descriptionEn = "Basic Kotlin project structure (edit only, no bundled kotlinc)",
+            mainFile = "src/Main.kt",
+            files = mapOf(
+                "src/Main.kt" to """fun main() {
+    println("Hello from Ax-Edit Kotlin Project!")
+}""",
+                "README.md" to "# Kotlin Project\n\nDibuat di Ax-Edit. Catatan: aplikasi tidak menyertakan compiler/runtime Kotlin.\n",
             ),
         ),
     )

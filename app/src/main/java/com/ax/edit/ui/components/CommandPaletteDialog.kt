@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatAlignLeft
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Redo
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SnippetFolder
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.outlined.WrapText
@@ -108,6 +110,8 @@ fun CommandPaletteDialog(
             add(PaletteAction("nav_search", s.search, "Cari teks di seluruh proyek", "NAV", Icons.Outlined.Search) { onNavigate("search") })
             add(PaletteAction("nav_snippets", s.snippets, "Pustaka snippet kode", "NAV", Icons.Outlined.SnippetFolder) { onNavigate("snippets") })
             add(PaletteAction("nav_tools", s.tools, "JSON, Regex, Base64 & Dev Tools", "NAV", Icons.Outlined.Build) { onNavigate("tools") })
+            add(PaletteAction("nav_performance", "Performance Monitor", "Heap, RAM, thermal & mode file besar", "NAV", Icons.Outlined.Speed) { onNavigate("performance") })
+            add(PaletteAction("nav_about", "About Ax-Edit", "Developer, lisensi, privasi & riwayat versi", "NAV", Icons.Outlined.Info) { onNavigate("about") })
             add(PaletteAction("nav_settings", s.settings, "Tema, editor, syntax & Smooth Mode", "NAV", Icons.Outlined.Settings) { onNavigate("settings") })
 
             // Editor commands

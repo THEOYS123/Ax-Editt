@@ -60,6 +60,8 @@ fun SettingsScreen(
     vm: AxViewModel,
     onBack: () -> Unit,
     onOpenDeveloper: () -> Unit,
+    onOpenAbout: () -> Unit = {},
+    onOpenPerformance: () -> Unit = {},
 ) {
     val s = LocalAxStrings.current
     val border = LocalAxColors.current.border
@@ -86,46 +88,59 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Appearance
+            // 1. GENERAL
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AxSectionHeader(s.appearance)
+                    AxSectionHeader(s.general)
                     AxPanel(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                ThemeOptionCard(
-                                    label = s.darkTheme,
-                                    bg = Color(0xFF090909),
-                                    fg = Color(0xFFFFFFFF),
-                                    selected = settings.isDarkTheme,
-                                    modifier = Modifier.weight(1f).testTag("theme_dark_btn"),
-                                    onClick = { vm.updateSettings { it.copy(isDarkTheme = true) } },
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingLabelRow(s.language, if (settings.appLanguage == "en") "English" else "Bahasa Indonesia")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AxBadge(
+                                    "Bahasa Indonesia",
+                                    inverted = settings.appLanguage == "id",
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { vm.updateSettings { it.copy(appLanguage = "id") } },
                                 )
-                                ThemeOptionCard(
-                                    label = s.lightTheme,
-                                    bg = Color(0xFFFFFFFF),
-                                    fg = Color(0xFF111111),
-                                    selected = !settings.isDarkTheme,
-                                    modifier = Modifier.weight(1f).testTag("theme_light_btn"),
-                                    onClick = { vm.updateSettings { it.copy(isDarkTheme = false) } },
+                                AxBadge(
+                                    "English",
+                                    inverted = settings.appLanguage == "en",
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { vm.updateSettings { it.copy(appLanguage = "en") } },
                                 )
                             }
-                            HorizontalDivider(color = border)
-                            SettingLabelRow(s.syntaxTheme, if (s.code == "en") settings.syntaxTheme.labelEn else settings.syntaxTheme.labelId)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SyntaxTheme.entries.forEach { st ->
+                            SettingSwitchRow("Animasi Welcome Screen", settings.welcomeAnimationEnabled) { c ->
+                                vm.updateSettings { it.copy(welcomeAnimationEnabled = c) }
+                            }
+                            SettingSwitchRow(s.restoreSession, settings.restorePreviousSession) { c ->
+                                vm.updateSettings { it.copy(restorePreviousSession = c) }
+                            }
+                            SettingLabelRow("Startup Screen", settings.startupScreen.uppercase())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("dashboard" to "Dashboard", "editor" to "Editor").forEach { (id, label) ->
                                     AxBadge(
-                                        text = if (s.code == "en") st.labelEn else st.labelId,
-                                        inverted = settings.syntaxTheme == st,
+                                        label,
+                                        inverted = settings.startupScreen == id,
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .clickable { vm.updateSettings { it.copy(syntaxTheme = st) } }
-                                            .testTag("syntax_theme_${st.name.lowercase()}"),
+                                            .clickable { vm.updateSettings { it.copy(startupScreen = id) } },
                                     )
                                 }
                             }
-                            HorizontalDivider(color = border)
-                            SettingLabelRow("${s.fontFamily}", settings.fontFamily)
+                        }
+                    }
+                }
+            }
+
+            // 2. EDITOR
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AxSectionHeader(s.editor)
+                    AxPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingLabelRow(s.fontFamily, settings.fontFamily)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("JetBrains Mono", "Monospace", "Sans Serif", "Serif").forEach { f ->
                                     AxBadge(
@@ -143,66 +158,25 @@ fun SettingsScreen(
                             SettingSliderRow("${s.lineSpacing}: ${"%.1f".format(settings.lineSpacingMultiplier)}x", settings.lineSpacingMultiplier, 1.1f..2.0f) { v ->
                                 vm.updateSettings { it.copy(lineSpacingMultiplier = v) }
                             }
-                        }
-                    }
-                }
-            }
-
-            // Smooth Mode & Motion
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AxSectionHeader(s.smoothMode)
-                    AxPanel(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SettingSwitchRow(s.smoothMode, settings.smoothModeEnabled) { c ->
-                                vm.updateSettings { it.copy(smoothModeEnabled = c) }
-                            }
-                            Text(
-                                text = s.smoothModeDesc,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             HorizontalDivider(color = border)
-                            SettingLabelRow(
-                                s.animationIntensity,
-                                if (s.code == "en") settings.animationIntensity.labelEn else settings.animationIntensity.labelId,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AnimationIntensity.entries.forEach { inten ->
+                            SettingLabelRow(s.syntaxTheme, if (s.code == "en") settings.syntaxTheme.labelEn else settings.syntaxTheme.labelId)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SyntaxTheme.entries.forEach { st ->
                                     AxBadge(
-                                        text = if (s.code == "en") inten.labelEn else inten.labelId,
-                                        inverted = settings.animationIntensity == inten,
+                                        text = if (s.code == "en") st.labelEn else st.labelId,
+                                        inverted = settings.syntaxTheme == st,
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .clickable(enabled = settings.smoothModeEnabled) {
-                                                vm.updateSettings { it.copy(animationIntensity = inten) }
-                                            }
-                                            .testTag("anim_intensity_${inten.name.lowercase()}"),
+                                            .clickable { vm.updateSettings { it.copy(syntaxTheme = st) } }
+                                            .testTag("syntax_theme_${st.name.lowercase()}"),
                                     )
                                 }
                             }
-                            SettingSwitchRow(s.hapticFeedback, settings.hapticFeedback) { c ->
-                                vm.updateSettings { it.copy(hapticFeedback = c) }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Editor
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AxSectionHeader(s.editor)
-                    AxPanel(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingSliderRow("${s.tabSize}: ${settings.tabSize}", settings.tabSize.toFloat(), 2f..8f) { v ->
                                 vm.updateSettings { it.copy(tabSize = v.toInt()) }
                             }
                             SettingSwitchRow("Use Spaces for Tab", settings.useSpacesForTab) { c ->
                                 vm.updateSettings { it.copy(useSpacesForTab = c) }
-                            }
-                            SettingSwitchRow(s.autosave, settings.autosaveEnabled) { c ->
-                                vm.updateSettings { it.copy(autosaveEnabled = c) }
                             }
                             SettingSwitchRow(s.autoBrackets, settings.autoBracketsEnabled) { c ->
                                 vm.updateSettings { it.copy(autoBracketsEnabled = c) }
@@ -233,36 +207,116 @@ fun SettingsScreen(
                 }
             }
 
-            // File Management
+            // 3. PERFORMANCE
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AxSectionHeader(s.fileManagement)
+                    AxSectionHeader("PERFORMANCE")
                     AxPanel(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingLabelRow(s.defaultEncoding, settings.defaultEncoding)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("UTF-8", "ISO-8859-1", "US-ASCII", "UTF-16").forEach { enc ->
-                                    AxBadge(
-                                        enc,
-                                        inverted = settings.defaultEncoding == enc,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clickable { vm.updateSettings { it.copy(defaultEncoding = enc) } },
-                                    )
-                                }
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingSwitchRow("Auto High Performance", settings.autoHighPerformanceEnabled) { c ->
+                                vm.updateSettings { it.copy(autoHighPerformanceEnabled = c) }
                             }
-                            SettingSwitchRow(s.confirmBeforeDelete, settings.confirmBeforeDelete) { c ->
-                                vm.updateSettings { it.copy(confirmBeforeDelete = c) }
+                            Text(
+                                text = "Menyesuaikan anggaran syntax highlighting & tugas latar belakang secara adaptif berdasarkan memori heap dan status thermal Android. Tidak mengubah clock CPU/GPU.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SettingSliderRow(
+                                "Ambang Mode File Besar: ${settings.largeFileThresholdKb} KB",
+                                settings.largeFileThresholdKb.toFloat(),
+                                128f..4096f,
+                            ) { v ->
+                                vm.updateSettings { it.copy(largeFileThresholdKb = ((v / 64f).toInt() * 64).coerceAtLeast(128)) }
                             }
-                            SettingSliderRow("${s.recentLimit}: ${settings.recentFileLimit}", settings.recentFileLimit.toFloat(), 10f..100f) { v ->
-                                vm.updateSettings { it.copy(recentFileLimit = v.toInt()) }
+                            SettingSwitchRow("Background Indexing", settings.backgroundIndexingEnabled) { c ->
+                                vm.updateSettings { it.copy(backgroundIndexingEnabled = c) }
+                            }
+                            SettingSliderRow(
+                                "Batas Cache Memori: ${settings.cacheLimitMb} MB",
+                                settings.cacheLimitMb.toFloat(),
+                                16f..128f,
+                            ) { v ->
+                                vm.updateSettings { it.copy(cacheLimitMb = v.toInt()) }
+                            }
+                            HorizontalDivider(color = border)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onOpenPerformance() }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("settings_open_performance"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Buka Performance Monitor", style = MaterialTheme.typography.titleSmall)
+                                Text("→", style = MaterialTheme.typography.titleSmall)
                             }
                         }
                     }
                 }
             }
 
-            // Preview
+            // 4. APPEARANCE
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AxSectionHeader(s.appearance)
+                    AxPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                ThemeOptionCard(
+                                    label = s.darkTheme,
+                                    bg = Color(0xFF090909),
+                                    fg = Color(0xFFFFFFFF),
+                                    selected = settings.isDarkTheme,
+                                    modifier = Modifier.weight(1f).testTag("theme_dark_btn"),
+                                    onClick = { vm.updateSettings { it.copy(isDarkTheme = true) } },
+                                )
+                                ThemeOptionCard(
+                                    label = s.lightTheme,
+                                    bg = Color(0xFFFFFFFF),
+                                    fg = Color(0xFF111111),
+                                    selected = !settings.isDarkTheme,
+                                    modifier = Modifier.weight(1f).testTag("theme_light_btn"),
+                                    onClick = { vm.updateSettings { it.copy(isDarkTheme = false) } },
+                                )
+                            }
+                            HorizontalDivider(color = border)
+                            SettingSwitchRow(s.smoothMode, settings.smoothModeEnabled) { c ->
+                                vm.updateSettings { it.copy(smoothModeEnabled = c) }
+                            }
+                            Text(
+                                text = s.smoothModeDesc,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SettingLabelRow(
+                                s.animationIntensity,
+                                if (s.code == "en") settings.animationIntensity.labelEn else settings.animationIntensity.labelId,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AnimationIntensity.entries.forEach { inten ->
+                                    AxBadge(
+                                        text = if (s.code == "en") inten.labelEn else inten.labelId,
+                                        inverted = settings.animationIntensity == inten,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = settings.smoothModeEnabled) {
+                                                vm.updateSettings { it.copy(animationIntensity = inten) }
+                                            }
+                                            .testTag("anim_intensity_${inten.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                            SettingSwitchRow(s.hapticFeedback, settings.hapticFeedback) { c ->
+                                vm.updateSettings { it.copy(hapticFeedback = c) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. PREVIEW
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AxSectionHeader(s.preview)
@@ -290,31 +344,32 @@ fun SettingsScreen(
                 }
             }
 
-            // General
+            // 6. STORAGE
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AxSectionHeader(s.general)
+                    AxSectionHeader("STORAGE")
                     AxPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingLabelRow(s.language, if (settings.appLanguage == "en") "English" else "Bahasa Indonesia")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AxBadge(
-                                    "Bahasa Indonesia",
-                                    inverted = settings.appLanguage == "id",
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clickable { vm.updateSettings { it.copy(appLanguage = "id") } },
-                                )
-                                AxBadge(
-                                    "English",
-                                    inverted = settings.appLanguage == "en",
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clickable { vm.updateSettings { it.copy(appLanguage = "en") } },
-                                )
+                            SettingLabelRow(s.defaultEncoding, settings.defaultEncoding)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("UTF-8", "ISO-8859-1", "US-ASCII", "UTF-16").forEach { enc ->
+                                    AxBadge(
+                                        enc,
+                                        inverted = settings.defaultEncoding == enc,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { vm.updateSettings { it.copy(defaultEncoding = enc) } },
+                                    )
+                                }
                             }
-                            SettingSwitchRow(s.restoreSession, settings.restorePreviousSession) { c ->
-                                vm.updateSettings { it.copy(restorePreviousSession = c) }
+                            SettingSwitchRow(s.autosave, settings.autosaveEnabled) { c ->
+                                vm.updateSettings { it.copy(autosaveEnabled = c) }
+                            }
+                            SettingSwitchRow(s.confirmBeforeDelete, settings.confirmBeforeDelete) { c ->
+                                vm.updateSettings { it.copy(confirmBeforeDelete = c) }
+                            }
+                            SettingSliderRow("${s.recentLimit}: ${settings.recentFileLimit}", settings.recentFileLimit.toFloat(), 10f..100f) { v ->
+                                vm.updateSettings { it.copy(recentFileLimit = v.toInt()) }
                             }
                             HorizontalDivider(color = border)
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -326,7 +381,7 @@ fun SettingsScreen(
                 }
             }
 
-            // About Ax-Edit
+            // 7. ABOUT
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AxSectionHeader(s.about)
@@ -340,19 +395,36 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenDeveloper() }
-                                    .padding(vertical = 6.dp),
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onOpenAbout() }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("settings_open_about"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(s.developerOwner, style = MaterialTheme.typography.titleSmall)
+                                Text("About Ax-Edit", style = MaterialTheme.typography.titleSmall)
                                 Text("→", style = MaterialTheme.typography.titleSmall)
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onOpenDeveloper() }
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(s.developerOwner, style = MaterialTheme.typography.bodyMedium)
+                                Text("→", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
                                     .clickable { showPrivacy = true }
                                     .padding(vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(s.privacyInfo, style = MaterialTheme.typography.bodyMedium)
                                 Text("→", style = MaterialTheme.typography.bodyMedium)
@@ -360,9 +432,11 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
                                     .clickable { showLicenses = true }
                                     .padding(vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(s.licenses, style = MaterialTheme.typography.bodyMedium)
                                 Text("→", style = MaterialTheme.typography.bodyMedium)

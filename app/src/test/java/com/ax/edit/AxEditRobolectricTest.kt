@@ -162,7 +162,7 @@ class AxEditRobolectricTest {
     @Test
     fun codingToolbarKeysOutlineAndComposingGuardWork() {
         val keys = com.ax.edit.engine.EditorOperations.codingToolbarKeys(CodeLanguage.JAVASCRIPT)
-        val required = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "#", "!", "&", "|", "_", "-", "+")
+        val required = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "#", "!", "&", "|", "_", "-", "+", "*", "%")
         required.forEach { sym ->
             assertTrue("Missing coding toolbar key '$sym'", sym in keys)
         }
@@ -195,6 +195,42 @@ class AxEditRobolectricTest {
             isComposing = true,
         )
         assertEquals("(", processed)
+    }
+
+    @Test
+    fun performanceSettingsTemplatesAndContactAreValid() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("https://t.me/flood12333", context.getString(R.string.developer_telegram_url))
+        assertEquals("flood12333", context.getString(R.string.developer_telegram_username))
+
+        val ids = ProjectTemplates.all.map { it.id }.toSet()
+        assertTrue("simple_web_app" in ids)
+        assertTrue("java_project" in ids)
+        assertTrue("kotlin_project" in ids)
+
+        val store = PreferencesStore(context)
+        store.update {
+            it.copy(
+                autoHighPerformanceEnabled = false,
+                largeFileThresholdKb = 512,
+                backgroundIndexingEnabled = false,
+                cacheLimitMb = 64,
+                welcomeAnimationEnabled = false,
+            )
+        }
+        val saved = store.settingsFlow.first()
+        assertFalse(saved.autoHighPerformanceEnabled)
+        assertEquals(512, saved.largeFileThresholdKb)
+        assertFalse(saved.backgroundIndexingEnabled)
+        assertEquals(64, saved.cacheLimitMb)
+        assertFalse(saved.welcomeAnimationEnabled)
+
+        val perf = com.ax.edit.engine.PerformanceController(context)
+        val snap = perf.refresh(autoHighPerfEnabled = true, largeFileActive = true, openTabs = 2)
+        assertTrue(snap.heapMaxMb > 0)
+        assertTrue(snap.heapPercent in 0..100)
+        assertTrue(snap.largeFileModeActive)
+        assertEquals(2, snap.openTabCount)
     }
 }
 

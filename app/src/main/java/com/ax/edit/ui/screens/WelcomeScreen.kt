@@ -40,24 +40,29 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun WelcomeScreen(
+    animate: Boolean = true,
     onComplete: () -> Unit,
 ) {
-    val logoAlpha = remember { Animatable(0f) }
-    val logoScale = remember { Animatable(0.88f) }
-    val textAlpha = remember { Animatable(0f) }
+    val logoAlpha = remember { Animatable(if (animate) 0f else 1f) }
+    val logoScale = remember { Animatable(if (animate) 0.88f else 1f) }
+    val textAlpha = remember { Animatable(if (animate) 0f else 1f) }
 
     LaunchedEffect(Unit) {
-        launch {
-            logoAlpha.animateTo(1f, tween(durationMillis = 550, easing = FastOutSlowInEasing))
+        if (animate) {
+            launch {
+                logoAlpha.animateTo(1f, tween(durationMillis = 550, easing = FastOutSlowInEasing))
+            }
+            launch {
+                logoScale.animateTo(1f, tween(durationMillis = 650, easing = FastOutSlowInEasing))
+            }
+            launch {
+                delay(250)
+                textAlpha.animateTo(1f, tween(durationMillis = 500, easing = FastOutSlowInEasing))
+            }
+            delay(2000L)
+        } else {
+            delay(650L)
         }
-        launch {
-            logoScale.animateTo(1f, tween(durationMillis = 650, easing = FastOutSlowInEasing))
-        }
-        launch {
-            delay(250)
-            textAlpha.animateTo(1f, tween(durationMillis = 500, easing = FastOutSlowInEasing))
-        }
-        delay(2000L)
         onComplete()
     }
 

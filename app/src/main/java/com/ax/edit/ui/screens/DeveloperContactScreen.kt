@@ -101,7 +101,7 @@ fun DeveloperContactScreen(
                     HorizontalDivider(color = border)
                     InfoRow("GitHub", "https://github.com/THEOYS123")
                     HorizontalDivider(color = border)
-                    InfoRow("Telegram", "https://t.me/flood1233")
+                    InfoRow("Telegram", "https://t.me/flood12333")
                 }
             }
 
@@ -124,7 +124,7 @@ fun DeveloperContactScreen(
                 }
 
                 Button(
-                    onClick = { vm.openExternalUrl("https://t.me/flood1233") },
+                    onClick = { vm.openExternalUrl("https://t.me/flood12333") },
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("btn_contact_telegram"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -151,7 +151,7 @@ fun DeveloperContactScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { vm.copyText("Telegram Username", "flood1233") },
+                    onClick = { vm.copyText("Telegram Username", "flood12333") },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_copy_telegram"),
                     border = BorderStroke(1.dp, border),
                 ) {

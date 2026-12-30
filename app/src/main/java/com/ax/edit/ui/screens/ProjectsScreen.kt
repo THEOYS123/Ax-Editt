@@ -159,9 +159,13 @@ fun ProjectsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val stats = androidx.compose.runtime.remember(proj.id, proj.rootPath, proj.fileCount) {
+                                        vm.computeProjectStats(proj)
+                                    }
                                     Text(proj.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "${proj.fileCount} files • ${proj.mainFile}",
+                                        "${stats.fileCount} files • ${stats.folderCount} folders • " +
+                                            "${com.ax.edit.engine.LargeDocument.formatBytes(stats.totalBytes)} • ${proj.mainFile}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

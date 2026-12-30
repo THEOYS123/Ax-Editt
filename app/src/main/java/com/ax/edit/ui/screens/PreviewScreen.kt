@@ -47,7 +47,10 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -80,6 +85,7 @@ import com.ax.edit.ui.AxViewModel
 import com.ax.edit.ui.components.AxBadge
 import com.ax.edit.ui.components.AxEmptyState
 import com.ax.edit.ui.components.AxTopBar
+import kotlinx.coroutines.delay
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.theme.LocalAxColors
 import com.ax.edit.ui.theme.LocalAxMotion
@@ -95,6 +101,7 @@ fun PreviewScreen(
     val motion = LocalAxMotion.current
     val serverState by vm.serverState.collectAsState()
     val settings by vm.settings.collectAsState()
+    val projects by vm.projects.collectAsState()
     val htmlFiles by vm.previewHtmlFiles.collectAsState()
     val projectRoot by vm.previewProjectRoot.collectAsState()
     val previewSource by vm.previewSource.collectAsState()
@@ -113,7 +120,17 @@ fun PreviewScreen(
     var showFilePicker by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showConsole by remember { mutableStateOf(false) }
+    var showServerInfo by remember { mutableStateOf(false) }
+    var showProjectSelector by remember { mutableStateOf(false) }
     var consoleLogs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(serverState is PreviewServerState.Running) {
+        while (serverState is PreviewServerState.Running) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
 
     BackHandler(enabled = isFullscreen) {
         isFullscreen = false
@@ -163,6 +180,18 @@ fun PreviewScreen(
                 onBack = onBack,
                 actions = {
                     val running = serverState is PreviewServerState.Running
+                    IconButton(
+                        onClick = { showProjectSelector = true },
+                        modifier = Modifier.testTag("preview_select_project"),
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = "Pilih Proyek")
+                    }
+                    IconButton(
+                        onClick = { showServerInfo = !showServerInfo },
+                        modifier = Modifier.testTag("preview_server_info_toggle"),
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Info Server")
+                    }
                     IconButton(
                         onClick = {
                             if (running) vm.stopLocalServer()
@@ -314,6 +343,34 @@ fun PreviewScreen(
                 }
             }
             HorizontalDivider(color = border)
+            AnimatedVisibility(
+                visible = showServerInfo,
+                enter = expandVertically(tween(motion.shortMs)) + fadeIn(tween(motion.shortMs)),
+                exit = shrinkVertically(tween(motion.shortMs)) + fadeOut(tween(motion.shortMs)),
+            ) {
+                val running = serverState as? PreviewServerState.Running
+                val uptimeSec = running?.let { ((nowMillis - it.startedAtMillis).coerceAtLeast(0L) / 1000L) } ?: 0L
+                val uptimeLabel = if (running != null) {
+                    val m = uptimeSec / 60
+                    val sec = uptimeSec % 60
+                    "${m}m ${sec}s"
+                } else "—"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    ServerInfoLine("Proyek", previewRootName.ifBlank { "Workspace" })
+                    ServerInfoLine("Status Server", if (running != null) "Active (127.0.0.1 loopback)" else "Stopped")
+                    ServerInfoLine("Alamat / URL", running?.url ?: "—")
+                    ServerInfoLine("Port", running?.port?.toString() ?: "—")
+                    ServerInfoLine("Entry Point", running?.activeFile ?: "—")
+                    ServerInfoLine("Root Path", running?.rootPath ?: projectRoot ?: "—")
+                    ServerInfoLine("Uptime", uptimeLabel)
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -580,6 +637,95 @@ fun PreviewScreen(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
+    }
+
+    if (showProjectSelector) {
+        AlertDialog(
+            onDismissRequest = { showProjectSelector = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Pilih Proyek Preview") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "Setiap proyek terisolasi pada folder root masing-masing agar file HTML/CSS/JS tidak tercampur.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (projects.isEmpty()) {
+                        Text("Belum ada proyek tersimpan.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        projects.forEach { proj ->
+                            val isSelected = projectRoot == proj.rootPath
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.background)
+                                    .border(1.dp, if (isSelected) MaterialTheme.colorScheme.onBackground else border, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        showProjectSelector = false
+                                        consoleLogs = emptyList()
+                                        lastLoadedUrl = null
+                                        vm.preparePreviewForActiveTabOrProject(
+                                            projectRootOverride = proj.rootPath,
+                                            sourceOverride = proj.source,
+                                            entryOverride = proj.mainFile,
+                                        )
+                                    }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(proj.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${proj.mainFile} • ${proj.fileCount} file • ${proj.source.name}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (isSelected) {
+                                    AxBadge("ACTIVE")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProjectSelector = false }) {
+                    Text(s.close)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ServerInfoLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.38f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.62f),
+        )
     }
 }
 

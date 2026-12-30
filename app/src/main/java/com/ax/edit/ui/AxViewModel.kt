@@ -26,7 +26,11 @@ import com.ax.edit.data.SnippetItem
 import com.ax.edit.data.AxSettings
 import com.ax.edit.data.WorkspaceRepository
 import com.ax.edit.engine.EditorOperations
+import com.ax.edit.engine.FileInspection
 import com.ax.edit.engine.LanguageDetector
+import com.ax.edit.engine.LargeDocument
+import com.ax.edit.engine.PerformanceController
+import com.ax.edit.engine.PerformanceSnapshot
 import com.ax.edit.engine.TextSnapshot
 import com.ax.edit.engine.UndoRedoStack
 import android.provider.DocumentsContract
@@ -57,6 +61,22 @@ sealed class AppStartGate {
     data object Ready : AppStartGate()
 }
 
+data class PendingLargeOpen(
+    val path: String,
+    val fileName: String,
+    val source: FileSource,
+    val projectId: String? = null,
+    val jumpLine: Int? = null,
+    val inspection: FileInspection,
+)
+
+data class ProjectStats(
+    val fileCount: Int,
+    val folderCount: Int,
+    val totalBytes: Long,
+    val topExtensions: List<Pair<String, Int>>,
+)
+
 data class FileBrowserState(
     val currentPath: String,
     val source: FileSource,
@@ -74,6 +94,7 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
 
     val repo = WorkspaceRepository(application)
     val prefs = com.ax.edit.data.PreferencesStore(application)
+    val performance = PerformanceController(application)
     private val server = LocalhostServer()
 
     private val _startGate = MutableStateFlow<AppStartGate>(AppStartGate.ShowWelcome)
@@ -151,6 +172,15 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     private val _editorSyncVersion = MutableStateFlow(0L)
     val editorSyncVersion: StateFlow<Long> = _editorSyncVersion.asStateFlow()
 
+    val performanceSnapshot: StateFlow<PerformanceSnapshot> = performance.snapshot
+
+    private val _largeDocRevisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val largeDocRevisions: StateFlow<Map<String, Long>> = _largeDocRevisions.asStateFlow()
+
+    private val _pendingLargeFileWarning = MutableStateFlow<PendingLargeOpen?>(null)
+    val pendingLargeFileWarning: StateFlow<PendingLargeOpen?> = _pendingLargeFileWarning.asStateFlow()
+
+    private val largeDocs = mutableMapOf<String, LargeDocument>()
     private val undoStacks = mutableMapOf<String, UndoRedoStack>()
     private var autosaveJob: Job? = null
     private var draftJob: Job? = null
@@ -225,11 +255,90 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (AxSettings) -> AxSettings) {
         viewModelScope.launch {
             prefs.update(transform)
+            refreshPerformanceTelemetry()
         }
     }
 
     fun toast(msg: String) {
         _messages.tryEmit(msg)
+    }
+
+    fun getLargeDocument(tabId: String): LargeDocument? = largeDocs[tabId]
+
+    fun notifyLargeDocMutated(tabId: String) {
+        val doc = largeDocs[tabId] ?: return
+        _largeDocRevisions.update { it + (tabId to doc.revision) }
+        _tabs.update { list ->
+            list.map {
+                if (it.id == tabId) {
+                    it.copy(
+                        largeByteSize = doc.byteSize,
+                        largeLineCount = doc.lineCount,
+                        largeIsDirty = doc.isDirty,
+                    )
+                } else it
+            }
+        }
+    }
+
+    fun dismissLargeFileWarning() {
+        _pendingLargeFileWarning.value = null
+    }
+
+    fun confirmOpenLargeFile(pending: PendingLargeOpen) {
+        _pendingLargeFileWarning.value = null
+        openAsLargeTab(
+            path = pending.path,
+            fileName = pending.fileName,
+            source = pending.source,
+            projectId = pending.projectId,
+        )
+    }
+
+    fun refreshPerformanceTelemetry() {
+        val hasLarge = _tabs.value.any { it.isLargeFile }
+        performance.refresh(
+            autoHighPerfEnabled = _settings.value.autoHighPerformanceEnabled,
+            largeFileActive = hasLarge,
+            openTabs = _tabs.value.size,
+        )
+    }
+
+    fun updateTabScroll(tabId: String, scrollY: Int, scrollX: Int) {
+        _tabs.update { list ->
+            list.map {
+                if (it.id == tabId && (it.scrollY != scrollY || it.scrollX != scrollX)) {
+                    it.copy(scrollY = scrollY, scrollX = scrollX)
+                } else it
+            }
+        }
+    }
+
+    fun computeProjectStats(project: ProjectRecord): ProjectStats {
+        if (project.source != FileSource.INTERNAL) {
+            return ProjectStats(project.fileCount, 0, 0L, emptyList())
+        }
+        val root = File(project.rootPath)
+        if (!root.exists() || !root.isDirectory) {
+            return ProjectStats(0, 0, 0L, emptyList())
+        }
+        var files = 0
+        var folders = 0
+        var bytes = 0L
+        val extCounts = mutableMapOf<String, Int>()
+        root.walkTopDown().forEach { f ->
+            if (f == root) return@forEach
+            if (f.isDirectory) {
+                folders++
+            } else {
+                files++
+                bytes += f.length()
+                val ext = f.extension.lowercase().ifBlank { "other" }
+                extCounts[ext] = (extCounts[ext] ?: 0) + 1
+            }
+        }
+        val top = extCounts.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value }
+        return ProjectStats(files, folders, bytes, top)
     }
 
     // ---- Tabs & Editor ----
@@ -282,6 +391,39 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val encoding = _settings.value.defaultEncoding
+            val thresholdBytes = _settings.value.largeFileThresholdKb.toLong() * 1024L
+            val inspection = if (source == FileSource.INTERNAL) {
+                LargeDocument.inspectFile(File(path), encoding, thresholdBytes)
+            } else {
+                val uri = Uri.parse(path)
+                val size = runCatching {
+                    getApplication<Application>().contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                }.getOrDefault(0L).coerceAtLeast(0L)
+                LargeDocument.inspectStream(
+                    byteSize = size,
+                    streamProvider = { runCatching { getApplication<Application>().contentResolver.openInputStream(uri) }.getOrNull() },
+                    encoding = encoding,
+                    largeThresholdBytes = thresholdBytes,
+                )
+            }
+            if (inspection.isVeryLargeFile || inspection.memoryWarning != null) {
+                withContext(Dispatchers.Main) {
+                    _pendingLargeFileWarning.value = PendingLargeOpen(
+                        path = path,
+                        fileName = fileName,
+                        source = source,
+                        projectId = projectId,
+                        jumpLine = jumpLine,
+                        inspection = inspection,
+                    )
+                }
+                return@launch
+            }
+            if (inspection.isLargeFile) {
+                openAsLargeTab(path, fileName, source, projectId)
+                return@launch
+            }
+
             val content = repo.readFileText(path, source, encoding).getOrElse { err ->
                 toast("Gagal membuka file: ${err.message}")
                 return@launch
@@ -307,6 +449,7 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 _activeTabId.value = tab.id
                 undoStacks[tab.id] = UndoRedoStack()
                 _pendingNavRoute.tryEmit("editor")
+                refreshPerformanceTelemetry()
             }
             addOrUpdateRecent(
                 FileRecord(
@@ -314,6 +457,89 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                     path = path,
                     source = source,
                     sizeBytes = content.toByteArray().size.toLong(),
+                    lastModified = System.currentTimeMillis(),
+                    encoding = encoding,
+                    projectId = projectId,
+                )
+            )
+            persistSessionAsync()
+        }
+    }
+
+    private fun openAsLargeTab(
+        path: String,
+        fileName: String,
+        source: FileSource,
+        projectId: String? = null,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            performance.beginBackgroundTask()
+            refreshPerformanceTelemetry()
+            val encoding = _settings.value.defaultEncoding
+            val docResult = try {
+                if (source == FileSource.INTERNAL) {
+                    LargeDocument.loadFromFile(File(path), encoding)
+                } else {
+                    val uri = Uri.parse(path)
+                    val expected = runCatching {
+                        getApplication<Application>().contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                    }.getOrDefault(0L).coerceAtLeast(0L)
+                    runCatching {
+                        val stream = getApplication<Application>().contentResolver.openInputStream(uri)
+                            ?: error("Tidak dapat membuka file SAF")
+                        stream.use { LargeDocument.loadFromStream(it, path, encoding, expectedBytes = expected) }
+                    }
+                }
+            } finally {
+                performance.endBackgroundTask()
+            }
+            val doc = docResult.getOrElse { err ->
+                refreshPerformanceTelemetry()
+                toast("Gagal membuka file besar: ${err.message}")
+                return@launch
+            }
+            val sample = buildString {
+                for (i in 0 until minOf(doc.lineCount, 40)) {
+                    append(doc.getLine(i).take(300))
+                    append('\n')
+                }
+            }
+            val det = LanguageDetector.detect(fileName, sample)
+            val tab = EditorTab(
+                fileName = fileName,
+                path = path,
+                source = source,
+                content = "",
+                savedContent = "",
+                encoding = encoding,
+                detectedLanguage = det.language,
+                detectionConfidence = det.confidence,
+                lastSavedAt = System.currentTimeMillis(),
+                projectId = projectId,
+                isLargeFile = true,
+                largeByteSize = doc.byteSize,
+                largeLineCount = doc.lineCount,
+                largeIsDirty = false,
+            )
+            withContext(Dispatchers.Main) {
+                largeDocs[tab.id] = doc
+                _largeDocRevisions.update { it + (tab.id to doc.revision) }
+                _tabs.update { it + tab }
+                _activeTabId.value = tab.id
+                _pendingNavRoute.tryEmit("editor")
+                refreshPerformanceTelemetry()
+                if (doc.isTruncated && doc.truncationNotice != null) {
+                    toast(doc.truncationNotice)
+                } else {
+                    toast("Mode File Besar aktif (${LargeDocument.formatBytes(doc.byteSize)}, ${doc.lineCount} baris)")
+                }
+            }
+            addOrUpdateRecent(
+                FileRecord(
+                    name = fileName,
+                    path = path,
+                    source = source,
+                    sizeBytes = doc.byteSize,
                     lastModified = System.currentTimeMillis(),
                     encoding = encoding,
                     projectId = projectId,
@@ -367,11 +593,14 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         if (idx == -1) return
         val next = current.filterNot { it.id == tabId }
         undoStacks.remove(tabId)
+        largeDocs.remove(tabId)
+        _largeDocRevisions.update { it - tabId }
         repo.clearDraft(tabId)
         _tabs.value = next
         if (_activeTabId.value == tabId) {
             _activeTabId.value = next.getOrNull((idx - 1).coerceAtLeast(0))?.id
         }
+        refreshPerformanceTelemetry()
         persistSessionAsync()
     }
 
@@ -379,18 +608,24 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
         val keep = _tabs.value.firstOrNull { it.id == keepTabId } ?: return
         _tabs.value.filter { it.id != keepTabId }.forEach {
             undoStacks.remove(it.id)
+            largeDocs.remove(it.id)
             repo.clearDraft(it.id)
         }
+        _largeDocRevisions.update { map -> map.filterKeys { it == keepTabId } }
         _tabs.value = listOf(keep)
         _activeTabId.value = keep.id
+        refreshPerformanceTelemetry()
         persistSessionAsync()
     }
 
     fun closeAllTabs() {
         _tabs.value.forEach { repo.clearDraft(it.id) }
         undoStacks.clear()
+        largeDocs.clear()
+        _largeDocRevisions.value = emptyMap()
         _tabs.value = emptyList()
         _activeTabId.value = null
+        refreshPerformanceTelemetry()
         persistSessionAsync()
     }
 
@@ -668,6 +903,10 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveActiveTab() {
         val tab = activeTab ?: return
+        if (tab.isLargeFile) {
+            saveLargeDocument(tab.id)
+            return
+        }
         if (tab.path == null) {
             viewModelScope.launch(Dispatchers.IO) {
                 val f = repo.createNewInternalFile(tab.fileName, repo.scratchRoot, tab.content)
@@ -708,6 +947,60 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch { saveTabInternal(tab, silent = false) }
+    }
+
+    fun saveLargeDocument(tabId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val doc = largeDocs[tabId] ?: return
+        val path = tab.path ?: run {
+            toast("Simpan As diperlukan untuk buffer tanpa file")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            performance.beginBackgroundTask()
+            val res = try {
+                if (tab.source == FileSource.INTERNAL) {
+                    doc.saveToFileAtomically(File(path))
+                } else {
+                    doc.saveToSafUri(getApplication(), Uri.parse(path))
+                }
+            } finally {
+                performance.endBackgroundTask()
+            }
+            withContext(Dispatchers.Main) {
+                res.onSuccess { size ->
+                    notifyLargeDocMutated(tabId)
+                    _tabs.update { list ->
+                        list.map {
+                            if (it.id == tabId) it.copy(
+                                largeByteSize = size,
+                                largeIsDirty = false,
+                                lastSavedAt = System.currentTimeMillis(),
+                            ) else it
+                        }
+                    }
+                    _lastSaveStatus.value = "Tersimpan (${tab.fileName})"
+                    toast("Tersimpan aman: ${tab.fileName} (${LargeDocument.formatBytes(size)})")
+                    addOrUpdateRecent(
+                        FileRecord(
+                            name = tab.fileName,
+                            path = path,
+                            source = tab.source,
+                            sizeBytes = size,
+                            lastModified = System.currentTimeMillis(),
+                            encoding = tab.encoding,
+                            projectId = tab.projectId,
+                        )
+                    )
+                    refreshPerformanceTelemetry()
+                    persistSessionAsync()
+                }.onFailure { err ->
+                    _lastSaveStatus.value = "Gagal simpan"
+                    refreshPerformanceTelemetry()
+                    toast("Gagal simpan aman: ${err.message}")
+                }
+            }
+        }
     }
 
     fun saveTabAsInternal(fileName: String) {
@@ -776,7 +1069,9 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun persistSessionAsync() {
-        val snapshotTabs = _tabs.value
+        val snapshotTabs = _tabs.value.map { t ->
+            if (t.isLargeFile) t.copy(content = "", savedContent = "") else t
+        }
         val active = _activeTabId.value
         viewModelScope.launch(Dispatchers.IO) {
             repo.saveSessionTabs(snapshotTabs, active)
@@ -1462,9 +1757,14 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
 
         // Reuse already-running server socket if serving the same root
         val currentState = _serverState.value
-        val res = if (server.isRunning && currentState is PreviewServerState.Running &&
+        val isReusingSocket = server.isRunning && currentState is PreviewServerState.Running &&
             currentState.rootPath == rootPath && server.resolver?.rootId == resolver.rootId
-        ) {
+        val startedAt = if (isReusingSocket) {
+            currentState.startedAtMillis
+        } else {
+            System.currentTimeMillis()
+        }
+        val res = if (isReusingSocket) {
             resolver.close()
             val updatedUrl = server.updateEntryFile(chosenEntry)
             if (updatedUrl.isNotEmpty()) Result.success(updatedUrl)
@@ -1486,6 +1786,7 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                 activeFile = server.defaultFile,
                 source = source,
                 rootDisplayName = displayName,
+                startedAtMillis = startedAt,
             )
             _previewReloadSignal.update { it + 1 }
         }.onFailure { err ->

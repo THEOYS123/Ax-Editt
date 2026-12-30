@@ -333,7 +333,7 @@ object EditorOperations {
 
     fun codingToolbarKeys(language: CodeLanguage): List<String> {
         val nav = listOf("Tab", "←", "→", "↑", "↓", "Home", "End")
-        val base = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "&", "|", "_", "-", "+", "@", "$", "%", ",", ".")
+        val base = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "&", "|", "_", "-", "+", "*", "%", "@", "$", ",", ".")
         val extras = when (language) {
             CodeLanguage.HTML, CodeLanguage.XML -> listOf("<div>", "</>", "class=\"\"", "id=\"\"")
             CodeLanguage.CSS -> listOf("px", "rem", "flex", "!important")

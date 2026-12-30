@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Save
@@ -71,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,16 +105,19 @@ import androidx.compose.ui.unit.sp
 import com.ax.edit.data.CodeLanguage
 import com.ax.edit.data.EditorTab
 import com.ax.edit.engine.EditorOperations
+import com.ax.edit.engine.LargeDocument
 import com.ax.edit.engine.SyntaxHighlighter
 import com.ax.edit.ui.AxViewModel
 import com.ax.edit.ui.components.AxBadge
 import com.ax.edit.ui.components.AxConfirmDialog
 import com.ax.edit.ui.components.AxEmptyState
 import com.ax.edit.ui.components.AxTextInputDialog
+import com.ax.edit.ui.components.LargeFileEditorView
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.theme.LocalAxColors
 import com.ax.edit.ui.theme.LocalAxMotion
 import com.ax.edit.ui.theme.editorFontFamilyByName
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable
@@ -136,6 +141,9 @@ fun EditorScreen(
     val settings by vm.settings.collectAsState()
     val undoRev by vm.undoRevision.collectAsState()
     val syncVersion by vm.editorSyncVersion.collectAsState()
+    val largeDocRevisions by vm.largeDocRevisions.collectAsState()
+    val pendingLargeWarning by vm.pendingLargeFileWarning.collectAsState()
+    val perfSnapshot by vm.performanceSnapshot.collectAsState()
 
     val tab: EditorTab? = remember(tabs, activeTabId) {
         tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -157,6 +165,8 @@ fun EditorScreen(
     var showNewTabDialog by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var pendingCloseTab by remember { mutableStateOf<EditorTab?>(null) }
+    var largeJumpLineRequest by remember { mutableStateOf<Int?>(null) }
+    var keyboardShown by remember { mutableStateOf(true) }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -405,6 +415,41 @@ fun EditorScreen(
                     onAction = { showNewTabDialog = true },
                 )
             }
+        } else if (tab.isLargeFile) {
+            val largeDoc = vm.getLargeDocument(tab.id)
+            val rev = largeDocRevisions[tab.id] ?: 0L
+            if (largeDoc != null) {
+                LargeFileEditorView(
+                    doc = largeDoc,
+                    docRevision = rev,
+                    language = tab.activeLanguage,
+                    settings = settings,
+                    jumpToLineRequest = largeJumpLineRequest,
+                    onJumpConsumed = { largeJumpLineRequest = null },
+                    onMutated = { vm.notifyLargeDocMutated(tab.id) },
+                    onSave = { vm.saveActiveTab() },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AxEmptyState(
+                        icon = Icons.Outlined.Code,
+                        message = "File besar perlu dibuka ulang dari File Manager setelah sesi dipulihkan.",
+                        actionLabel = if (tab.path != null) "Buka Ulang" else s.close,
+                        onAction = {
+                            val p = tab.path
+                            val n = tab.fileName
+                            val src = tab.source
+                            val pid = tab.projectId
+                            vm.closeTab(tab.id)
+                            if (p != null) vm.openFileInTab(p, n, src, pid)
+                        },
+                    )
+                }
+            }
         } else {
             val isManual = tab.manualLanguage != null
             val modeLabel = if (isManual) "MANUAL" else "AUTO"
@@ -578,15 +623,19 @@ fun EditorScreen(
                 }
             }
 
-            // Large Document Warning
-            if (tab.content.length > SyntaxHighlighter.MAX_HIGHLIGHT_CHARS) {
+            // Large / Adaptive Highlight Warning
+            if (tab.content.length > perfSnapshot.highlightCharBudget) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
-                    Text(s.largeFileWarning, style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = if (tab.content.length > SyntaxHighlighter.MAX_HIGHLIGHT_CHARS) s.largeFileWarning
+                        else "Mode Hemat Memori: syntax highlight sementara dibatasi (${perfSnapshot.highlightCharBudget / 1000}K char).",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
             }
 
@@ -664,7 +713,7 @@ fun EditorScreen(
                     text = displayStr,
                     language = tab.activeLanguage,
                     palette = extra.syntax,
-                    enabled = settings.syntaxHighlightEnabled,
+                    enabled = settings.syntaxHighlightEnabled && displayStr.length <= perfSnapshot.highlightCharBudget,
                 )
             }
 
@@ -720,8 +769,15 @@ fun EditorScreen(
                 }
             }
 
-            val vScroll = rememberScrollState()
-            val hScroll = rememberScrollState()
+            val vScroll = rememberScrollState(initial = tab.scrollY)
+            val hScroll = rememberScrollState(initial = tab.scrollX)
+            LaunchedEffect(tab.id, vScroll, hScroll) {
+                snapshotFlow { vScroll.value to hScroll.value }
+                    .distinctUntilChanged()
+                    .collect { (sy, sx) ->
+                        vm.updateTabScroll(tab.id, sy, sx)
+                    }
+            }
             var textLayoutResult by remember(tab.id) { mutableStateOf<TextLayoutResult?>(null) }
             val density = LocalDensity.current
 
@@ -965,6 +1021,25 @@ fun EditorScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = {
+                        if (keyboardShown) {
+                            keyboardController?.hide()
+                            keyboardShown = false
+                        } else {
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
+                            keyboardShown = true
+                        }
+                    },
+                    modifier = Modifier.testTag("toolbar_keyboard_toggle"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardHide,
+                        contentDescription = if (keyboardShown) "Sembunyikan keyboard" else "Tampilkan keyboard",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 keys.forEach { key ->
                     Box(
                         modifier = Modifier
@@ -1051,17 +1126,22 @@ fun EditorScreen(
     }
 
     if (showGoToLine && tab != null) {
+        val maxLine = if (tab.isLargeFile) tab.largeLineCount.coerceAtLeast(1) else tab.content.lines().size
         AxTextInputDialog(
             title = s.goToLine,
-            label = "1 - ${tab.content.lines().size}",
+            label = "1 - $maxLine",
             initialValue = "1",
             confirmText = s.confirm,
             cancelText = s.cancel,
             onConfirm = { str ->
                 showGoToLine = false
-                str.toIntOrNull()?.let {
-                    vm.goToLine(it)
-                    focusRequester.requestFocus()
+                str.toIntOrNull()?.let { targetLine ->
+                    if (tab.isLargeFile) {
+                        largeJumpLineRequest = targetLine
+                    } else {
+                        vm.goToLine(targetLine)
+                        focusRequester.requestFocus()
+                    }
                 }
             },
             onDismiss = { showGoToLine = false },
@@ -1140,6 +1220,45 @@ fun EditorScreen(
                 vm.closeTab(target.id)
             },
             onDismiss = { pendingCloseTab = null },
+        )
+    }
+
+    pendingLargeWarning?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissLargeFileWarning() },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Mode File Besar") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(pending.fileName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Ukuran: ${LargeDocument.formatBytes(pending.inspection.byteSize)} • " +
+                            "Estimasi baris: ~${pending.inspection.estimatedLines}\n" +
+                            "Alasan: ${pending.inspection.reason}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    pending.inspection.memoryWarning?.let { warn ->
+                        Text(
+                            warn,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { vm.confirmOpenLargeFile(pending) },
+                    modifier = Modifier.testTag("confirm_large_file_open"),
+                ) {
+                    Text("Buka Mode File Besar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissLargeFileWarning() }) {
+                    Text(s.cancel)
+                }
+            },
         )
     }
 }

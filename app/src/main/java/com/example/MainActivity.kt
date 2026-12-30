@@ -64,12 +64,14 @@ import com.ax.edit.ui.AxViewModel
 import com.ax.edit.ui.components.CommandPaletteDialog
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.i18n.stringsForLanguage
+import com.ax.edit.ui.screens.AboutScreen
 import com.ax.edit.ui.screens.DashboardScreen
 import com.ax.edit.ui.screens.DevToolsScreen
 import com.ax.edit.ui.screens.DeveloperContactScreen
 import com.ax.edit.ui.screens.EditorScreen
 import com.ax.edit.ui.screens.FileManagerScreen
 import com.ax.edit.ui.screens.GlobalSearchScreen
+import com.ax.edit.ui.screens.PerformanceMonitorScreen
 import com.ax.edit.ui.screens.PreviewScreen
 import com.ax.edit.ui.screens.ProjectsScreen
 import com.ax.edit.ui.screens.SettingsScreen
@@ -118,7 +120,10 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxSize().background(Color(0xFF000000)))
                         }
                         AppStartGate.ShowWelcome -> {
-                            WelcomeScreen(onComplete = { vm.onWelcomeFinished() })
+                            WelcomeScreen(
+                                animate = settings.welcomeAnimationEnabled,
+                                onComplete = { vm.onWelcomeFinished() },
+                            )
                         }
                         AppStartGate.Ready -> {
                             AxEditAppShell(vm = vm)
@@ -353,6 +358,20 @@ private fun AxEditAppShell(vm: AxViewModel) {
                         vm = vm,
                         onBack = { navController.popBackStack() },
                         onOpenDeveloper = { navController.navigate("developer") { launchSingleTop = true } },
+                        onOpenAbout = { navController.navigate("about") { launchSingleTop = true } },
+                        onOpenPerformance = { navController.navigate("performance") { launchSingleTop = true } },
+                    )
+                }
+                composable("about") {
+                    AboutScreen(
+                        vm = vm,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable("performance") {
+                    PerformanceMonitorScreen(
+                        vm = vm,
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable("developer") {
