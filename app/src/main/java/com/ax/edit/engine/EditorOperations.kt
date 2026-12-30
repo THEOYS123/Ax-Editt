@@ -333,7 +333,7 @@ object EditorOperations {
 
     fun codingToolbarKeys(language: CodeLanguage): List<String> {
         val nav = listOf("Tab", "←", "→", "↑", "↓", "Home", "End")
-        val base = listOf("{", "}", "(", ")", "[", "]", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "@", "$", "%", "&", "+", "-", "_", ",", ".")
+        val base = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "\\", "#", "!", "&", "|", "_", "-", "+", "@", "$", "%", ",", ".")
         val extras = when (language) {
             CodeLanguage.HTML, CodeLanguage.XML -> listOf("<div>", "</>", "class=\"\"", "id=\"\"")
             CodeLanguage.CSS -> listOf("px", "rem", "flex", "!important")
@@ -346,4 +346,91 @@ object EditorOperations {
         }
         return nav + extras + base
     }
+
+    /**
+     * Extracts structural symbols (functions, classes, headings, selectors, IDs)
+     * so users can jump to any section without altering TextField offsets or IME composition.
+     */
+    fun computeOutline(text: String, language: CodeLanguage): List<OutlineItem> {
+        if (text.isBlank()) return emptyList()
+        val items = mutableListOf<OutlineItem>()
+        val lines = text.split('\n')
+
+        val fnRegex = Regex("""^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:public|private|protected|internal|static|override|suspend|open|final|\s)*\s*(?:fun|function|def|fn|func|sub)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]?""")
+        val arrowFnRegex = Regex("""^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>""")
+        val classRegex = Regex("""^\s*(?:export\s+)?(?:default\s+)?(?:public|private|protected|internal|data|sealed|abstract|open|final|\s)*\s*(?:class|interface|object|struct|enum|trait|record)\s+([A-Za-z_][A-Za-z0-9_]*)""")
+        val htmlHeadingRegex = Regex("""<(h[1-6]|section|header|main|nav|footer|article)\b[^>]*?(?:id=["']([^"']+)["'])?[^>]*>([^<]*)""", RegexOption.IGNORE_CASE)
+        val htmlIdRegex = Regex("""\bid=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val cssRuleRegex = Regex("""^\s*([.#@A-Za-z][^{;]{0,60})\s*\{""")
+        val mdHeadingRegex = Regex("""^(#{1,6})\s+(.+?)\s*$""")
+        val jsonKeyRegex = Regex("""^(\s*)"([^"]+)"\s*:\s*([{\[])""")
+
+        lines.forEachIndexed { idx, raw ->
+            val lineNum = idx + 1
+            if (items.size >= 150) return@forEachIndexed
+            when (language) {
+                CodeLanguage.HTML, CodeLanguage.XML -> {
+                    htmlHeadingRegex.find(raw)?.let { m ->
+                        val tag = m.groupValues[1].lowercase()
+                        val idAttr = m.groupValues[2].takeIf { it.isNotBlank() }?.let { "#$it" }.orEmpty()
+                        val body = m.groupValues[3].trim().take(40)
+                        val label = listOf(tag, idAttr, body).filter { it.isNotBlank() }.joinToString(" ")
+                        items += OutlineItem(lineNum, label, tag.uppercase())
+                    } ?: htmlIdRegex.find(raw)?.let { m ->
+                        items += OutlineItem(lineNum, "#${m.groupValues[1]}", "ID")
+                    }
+                    if (Regex("""<script\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
+                        items += OutlineItem(lineNum, "<script>", "JS")
+                    } else if (Regex("""<style\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
+                        items += OutlineItem(lineNum, "<style>", "CSS")
+                    }
+                }
+                CodeLanguage.CSS -> {
+                    val trimmed = raw.trim()
+                    if (!trimmed.startsWith("/*") && !trimmed.startsWith("*")) {
+                        cssRuleRegex.find(raw)?.let { m ->
+                            val sel = m.groupValues[1].trim()
+                            val kind = when {
+                                sel.startsWith("@") -> "AT"
+                                sel.startsWith("#") -> "ID"
+                                sel.startsWith(".") -> "CLS"
+                                else -> "SEL"
+                            }
+                            items += OutlineItem(lineNum, sel, kind)
+                        }
+                    }
+                }
+                CodeLanguage.MARKDOWN -> {
+                    mdHeadingRegex.find(raw)?.let { m ->
+                        items += OutlineItem(lineNum, m.groupValues[2].trim(), "H${m.groupValues[1].length}")
+                    }
+                }
+                CodeLanguage.JSON -> {
+                    jsonKeyRegex.find(raw)?.let { m ->
+                        if (m.groupValues[1].length <= 4) {
+                            val kind = if (m.groupValues[3] == "{") "OBJ" else "ARR"
+                            items += OutlineItem(lineNum, m.groupValues[2], kind)
+                        }
+                    }
+                }
+                else -> {
+                    classRegex.find(raw)?.let { m ->
+                        items += OutlineItem(lineNum, m.groupValues[1], "TYPE")
+                    } ?: fnRegex.find(raw)?.let { m ->
+                        items += OutlineItem(lineNum, "${m.groupValues[1]}()", "FN")
+                    } ?: arrowFnRegex.find(raw)?.let { m ->
+                        items += OutlineItem(lineNum, "${m.groupValues[1]}()", "FN")
+                    }
+                }
+            }
+        }
+        return items
+    }
 }
+
+data class OutlineItem(
+    val line: Int,
+    val label: String,
+    val kind: String,
+)
+

@@ -29,7 +29,11 @@ import com.ax.edit.engine.EditorOperations
 import com.ax.edit.engine.LanguageDetector
 import com.ax.edit.engine.TextSnapshot
 import com.ax.edit.engine.UndoRedoStack
+import android.provider.DocumentsContract
+import com.ax.edit.server.FilesystemPreviewResolver
 import com.ax.edit.server.LocalhostServer
+import com.ax.edit.server.PreviewPathUtils
+import com.ax.edit.server.SafTreePreviewResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed class AppStartGate {
     data object Loading : AppStartGate()
@@ -109,6 +114,14 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _previewProjectRoot = MutableStateFlow<String?>(null)
     val previewProjectRoot: StateFlow<String?> = _previewProjectRoot.asStateFlow()
+
+    private val _previewSource = MutableStateFlow(FileSource.INTERNAL)
+    val previewSource: StateFlow<FileSource> = _previewSource.asStateFlow()
+
+    private val _previewRootName = MutableStateFlow("")
+    val previewRootName: StateFlow<String> = _previewRootName.asStateFlow()
+
+    private val previewRequestSeq = AtomicInteger(0)
 
     private val _fileBrowser = MutableStateFlow(
         FileBrowserState(
@@ -318,16 +331,28 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openSafFolder(uri: Uri) {
         repo.takePersistablePermission(uri, write = true)
+        val treeUriStr = uri.toString()
         val name = repo.getDisplayNameForUri(uri).ifBlank { "External Folder" }
-        val entries = repo.listSafTreeEntries(uri.toString())
-        _fileBrowser.value = FileBrowserState(
-            currentPath = uri.toString(),
-            source = FileSource.SAF,
-            treeRootUri = uri.toString(),
-            breadcrumbs = listOf(name to uri.toString()),
-            entries = entries,
-        )
         _pendingNavRoute.tryEmit("files")
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = repo.listSafTreeEntries(treeUriStr)
+            val htmls = runCatching {
+                SafTreePreviewResolver(getApplication(), uri, name).listHtmlFiles()
+            }.getOrDefault(emptyList())
+            _fileBrowser.value = FileBrowserState(
+                currentPath = treeUriStr,
+                source = FileSource.SAF,
+                treeRootUri = treeUriStr,
+                breadcrumbs = listOf(name to treeUriStr),
+                entries = entries,
+            )
+            if (htmls.isNotEmpty()) {
+                _previewProjectRoot.value = treeUriStr
+                _previewSource.value = FileSource.SAF
+                _previewRootName.value = name
+                _previewHtmlFiles.value = htmls
+            }
+        }
     }
 
     fun selectTab(tabId: String) {
@@ -1183,11 +1208,17 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Localhost Preview Server ----
-    fun preparePreviewForActiveTabOrProject(projectRootOverride: String? = null) {
+    fun preparePreviewForActiveTabOrProject(
+        projectRootOverride: String? = null,
+        sourceOverride: FileSource? = null,
+        entryOverride: String? = null,
+    ) {
+        val reqId = previewRequestSeq.incrementAndGet()
         val tab = activeTab
+        val browserState = _fileBrowser.value
         viewModelScope.launch(Dispatchers.IO) {
             // Ensure dirty active file is written before serving preview
-            if (projectRootOverride == null && tab != null && tab.path != null && tab.isDirty) {
+            if (projectRootOverride == null && entryOverride == null && tab != null && tab.path != null && tab.isDirty) {
                 repo.writeFileText(tab.path, tab.source, tab.content, tab.encoding).onSuccess {
                     _tabs.update { list ->
                         list.map { if (it.id == tab.id) it.copy(savedContent = tab.content, lastSavedAt = System.currentTimeMillis()) else it }
@@ -1195,57 +1226,266 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
                     repo.clearDraft(tab.id)
                 }
             }
+            if (reqId != previewRequestSeq.get()) return@launch
 
             // Support previewing unsaved scratch HTML tab directly
-            if (projectRootOverride == null && tab != null && tab.path == null &&
+            if (projectRootOverride == null && entryOverride == null && tab != null && tab.path == null &&
                 tab.activeLanguage == CodeLanguage.HTML && tab.content.isNotBlank()
             ) {
                 val scratchDir = File(getApplication<Application>().cacheDir, "preview_scratch").apply { mkdirs() }
                 val indexFile = File(scratchDir, "index.html")
                 repo.atomicWriteFile(indexFile, tab.content, tab.encoding)
-                startLocalServerInternal(scratchDir, "index.html")
+                if (reqId != previewRequestSeq.get()) return@launch
+                startLocalServerInternal(
+                    rootPath = scratchDir.absolutePath,
+                    source = FileSource.INTERNAL,
+                    requestedEntry = "index.html",
+                    displayName = tab.fileName,
+                    reqId = reqId,
+                )
                 return@launch
             }
 
-            val rootDir = when {
-                projectRootOverride != null -> File(projectRootOverride)
-                tab?.projectId != null -> _projects.value.firstOrNull { it.id == tab.projectId }?.let { File(it.rootPath) }
-                tab?.path != null && tab.source == FileSource.INTERNAL -> File(tab.path).parentFile
-                _previewProjectRoot.value != null -> File(_previewProjectRoot.value!!)
-                _projects.value.isNotEmpty() -> File(_projects.value.first().rootPath)
-                else -> repo.scratchRoot
-            } ?: repo.scratchRoot
-
-            val htmlFiles = repo.listHtmlFiles(rootDir)
-            val entry = when {
-                tab?.path != null && tab.source == FileSource.INTERNAL &&
-                    (tab.extension == "html" || tab.extension == "htm") &&
-                    File(tab.path).parentFile?.canonicalPath == rootDir.canonicalPath -> tab.fileName
-                htmlFiles.contains("index.html") -> "index.html"
-                htmlFiles.isNotEmpty() -> htmlFiles.first()
-                else -> _settings.value.previewDefaultFile
+            // Explicit override (e.g. from ProjectsScreen, PreviewScreen retry, or FileManager Preview HTML)
+            if (projectRootOverride != null) {
+                val src = sourceOverride ?: if (projectRootOverride.startsWith("content://")) FileSource.SAF else FileSource.INTERNAL
+                val displayName = resolveRootDisplayName(projectRootOverride, src)
+                startLocalServerInternal(
+                    rootPath = projectRootOverride,
+                    source = src,
+                    requestedEntry = entryOverride.orEmpty(),
+                    displayName = displayName,
+                    reqId = reqId,
+                )
+                return@launch
             }
-            startLocalServerInternal(rootDir, entry)
+
+            // If active tab is a SAF HTML file and we have its SAF tree open, serve from the SAF tree root!
+            val isActiveHtml = tab != null && (tab.extension.equals("html", true) || tab.extension.equals("htm", true))
+            if (isActiveHtml && tab.source == FileSource.SAF && tab.path != null) {
+                val treeRoot = browserState.treeRootUri ?: _previewProjectRoot.value?.takeIf { it.startsWith("content://") }
+                if (treeRoot != null) {
+                    val name = resolveRootDisplayName(treeRoot, FileSource.SAF)
+                    val rel = resolveSafRelativeEntry(treeRoot, tab.path, tab.fileName, name)
+                    startLocalServerInternal(
+                        rootPath = treeRoot,
+                        source = FileSource.SAF,
+                        requestedEntry = rel,
+                        displayName = name,
+                        reqId = reqId,
+                    )
+                    return@launch
+                }
+                // Fallback: single SAF document cached into scratch dir so preview still works
+                val scratchDir = File(getApplication<Application>().cacheDir, "preview_saf_single").apply { mkdirs() }
+                val safeName = tab.fileName.ifBlank { "index.html" }
+                repo.atomicWriteFile(File(scratchDir, safeName), tab.content, tab.encoding)
+                startLocalServerInternal(
+                    rootPath = scratchDir.absolutePath,
+                    source = FileSource.INTERNAL,
+                    requestedEntry = safeName,
+                    displayName = safeName,
+                    reqId = reqId,
+                )
+                return@launch
+            }
+
+            // If active tab is an INTERNAL file, resolve its true project root so nested HTML works cleanly
+            if (tab?.path != null && tab.source == FileSource.INTERNAL) {
+                val tabFile = File(tab.path)
+                val tabCanonical = runCatching { tabFile.canonicalPath }.getOrDefault(tabFile.absolutePath)
+                val projectMatch = tab.projectId?.let { pid -> _projects.value.firstOrNull { it.id == pid } }
+                    ?: _projects.value.firstOrNull { p ->
+                        val pRoot = runCatching { File(p.rootPath).canonicalPath }.getOrDefault(p.rootPath)
+                        tabCanonical.startsWith(pRoot + File.separator) || tabCanonical == pRoot
+                    }
+                val existingRoot = _previewProjectRoot.value?.takeIf { _previewSource.value == FileSource.INTERNAL && !it.startsWith("content://") }
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() && it.isDirectory }
+                val rootDir = when {
+                    projectMatch != null -> File(projectMatch.rootPath)
+                    existingRoot != null && isInsideDir(tabFile, existingRoot) -> existingRoot
+                    tabFile.parentFile?.exists() == true -> tabFile.parentFile!!
+                    else -> repo.scratchRoot
+                }
+                val entry = if (isActiveHtml && isInsideDir(tabFile, rootDir)) {
+                    relativePathInside(tabFile, rootDir)
+                } else {
+                    ""
+                }
+                startLocalServerInternal(
+                    rootPath = rootDir.absolutePath,
+                    source = FileSource.INTERNAL,
+                    requestedEntry = entry,
+                    displayName = projectMatch?.name ?: rootDir.name.ifBlank { "Workspace" },
+                    reqId = reqId,
+                )
+                return@launch
+            }
+
+            // Fallback chain: last preview root -> SAF browser root -> first project -> scratch root
+            val fallbackRoot = _previewProjectRoot.value
+            val fallbackSrc = _previewSource.value
+            when {
+                !fallbackRoot.isNullOrBlank() && (fallbackSrc == FileSource.SAF || File(fallbackRoot).exists()) -> {
+                    startLocalServerInternal(
+                        rootPath = fallbackRoot,
+                        source = fallbackSrc,
+                        requestedEntry = entryOverride.orEmpty(),
+                        displayName = _previewRootName.value.ifBlank { resolveRootDisplayName(fallbackRoot, fallbackSrc) },
+                        reqId = reqId,
+                    )
+                }
+                browserState.source == FileSource.SAF && !browserState.treeRootUri.isNullOrBlank() -> {
+                    val tree = browserState.treeRootUri
+                    startLocalServerInternal(
+                        rootPath = tree,
+                        source = FileSource.SAF,
+                        requestedEntry = "",
+                        displayName = resolveRootDisplayName(tree, FileSource.SAF),
+                        reqId = reqId,
+                    )
+                }
+                _projects.value.isNotEmpty() -> {
+                    val first = _projects.value.first()
+                    startLocalServerInternal(
+                        rootPath = first.rootPath,
+                        source = FileSource.INTERNAL,
+                        requestedEntry = "",
+                        displayName = first.name,
+                        reqId = reqId,
+                    )
+                }
+                else -> {
+                    startLocalServerInternal(
+                        rootPath = repo.scratchRoot.absolutePath,
+                        source = FileSource.INTERNAL,
+                        requestedEntry = "",
+                        displayName = "Workspace",
+                        reqId = reqId,
+                    )
+                }
+            }
         }
     }
 
-    fun startLocalServer(rootPath: String, entryFile: String = "index.html") {
+    /** Directly previews an HTML file chosen from File Manager (supports nested files & SAF). */
+    fun previewSpecificFile(entry: FileBrowserEntry) {
+        if (entry.isDirectory) return
+        val ext = entry.extension.lowercase()
+        if (ext != "html" && ext != "htm") {
+            toast("Hanya file HTML yang dapat dipreview")
+            return
+        }
+        val reqId = previewRequestSeq.incrementAndGet()
+        val browserState = _fileBrowser.value
+        _pendingNavRoute.tryEmit("preview")
         viewModelScope.launch(Dispatchers.IO) {
-            startLocalServerInternal(File(rootPath), entryFile)
+            if (entry.source == FileSource.SAF) {
+                val treeRoot = browserState.treeRootUri
+                if (treeRoot != null) {
+                    val displayName = resolveRootDisplayName(treeRoot, FileSource.SAF)
+                    val rel = resolveSafRelativeEntry(treeRoot, entry.path, entry.name, displayName)
+                    startLocalServerInternal(treeRoot, FileSource.SAF, rel, displayName, reqId)
+                } else {
+                    val content = repo.readFileText(entry.path, FileSource.SAF, _settings.value.defaultEncoding).getOrDefault("")
+                    val scratchDir = File(getApplication<Application>().cacheDir, "preview_saf_single").apply { mkdirs() }
+                    repo.atomicWriteFile(File(scratchDir, entry.name), content, _settings.value.defaultEncoding)
+                    startLocalServerInternal(scratchDir.absolutePath, FileSource.INTERNAL, entry.name, entry.name, reqId)
+                }
+            } else {
+                val file = File(entry.path)
+                val fileCanonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                val projectMatch = _projects.value.firstOrNull { p ->
+                    val pRoot = runCatching { File(p.rootPath).canonicalPath }.getOrDefault(p.rootPath)
+                    fileCanonical.startsWith(pRoot + File.separator) || fileCanonical == pRoot
+                }
+                val rootDir = projectMatch?.let { File(it.rootPath) } ?: file.parentFile ?: repo.workspaceRoot
+                val rel = relativePathInside(file, rootDir)
+                startLocalServerInternal(
+                    rootPath = rootDir.absolutePath,
+                    source = FileSource.INTERNAL,
+                    requestedEntry = rel,
+                    displayName = projectMatch?.name ?: rootDir.name.ifBlank { "Workspace" },
+                    reqId = reqId,
+                )
+            }
         }
     }
 
-    private fun startLocalServerInternal(dir: File, entryFile: String) {
-        val htmls = repo.listHtmlFiles(dir)
-        _previewProjectRoot.value = dir.absolutePath
+    fun startLocalServer(
+        rootPath: String,
+        entryFile: String = "",
+        source: FileSource = if (rootPath.startsWith("content://")) FileSource.SAF else FileSource.INTERNAL,
+    ) {
+        val reqId = previewRequestSeq.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) {
+            val displayName = resolveRootDisplayName(rootPath, source)
+            startLocalServerInternal(rootPath, source, entryFile, displayName, reqId)
+        }
+    }
+
+    private fun startLocalServerInternal(
+        rootPath: String,
+        source: FileSource,
+        requestedEntry: String,
+        displayName: String,
+        reqId: Int,
+    ) {
+        if (reqId != previewRequestSeq.get()) return
+        val resolver = if (source == FileSource.SAF) {
+            runCatching { SafTreePreviewResolver(getApplication(), Uri.parse(rootPath), displayName) }.getOrElse { err ->
+                _serverState.value = PreviewServerState.Error("Gagal membuka folder SAF: ${err.message}")
+                return
+            }
+        } else {
+            val dir = File(rootPath)
+            if (!dir.exists() || !dir.isDirectory) {
+                _serverState.value = PreviewServerState.Error("Folder proyek tidak ditemukan: $rootPath")
+                return
+            }
+            FilesystemPreviewResolver(dir)
+        }
+
+        val htmls = resolver.listHtmlFiles()
+        val chosenEntry = PreviewPathUtils.resolveEntryPoint(htmls, requestedEntry)
+
+        if (reqId != previewRequestSeq.get()) {
+            resolver.close()
+            return
+        }
+
+        _previewProjectRoot.value = rootPath
+        _previewSource.value = source
+        _previewRootName.value = displayName
         _previewHtmlFiles.value = htmls
-        val res = server.start(dir, entryFile)
+
+        // Reuse already-running server socket if serving the same root
+        val currentState = _serverState.value
+        val res = if (server.isRunning && currentState is PreviewServerState.Running &&
+            currentState.rootPath == rootPath && server.resolver?.rootId == resolver.rootId
+        ) {
+            resolver.close()
+            val updatedUrl = server.updateEntryFile(chosenEntry)
+            if (updatedUrl.isNotEmpty()) Result.success(updatedUrl)
+            else server.startWithResolver(
+                if (source == FileSource.SAF) SafTreePreviewResolver(getApplication(), Uri.parse(rootPath), displayName)
+                else FilesystemPreviewResolver(File(rootPath)),
+                chosenEntry,
+            )
+        } else {
+            server.startWithResolver(resolver, chosenEntry)
+        }
+
+        if (reqId != previewRequestSeq.get()) return
         res.onSuccess { url ->
             _serverState.value = PreviewServerState.Running(
                 url = url,
                 port = server.port,
-                rootPath = dir.absolutePath,
-                activeFile = entryFile,
+                rootPath = rootPath,
+                activeFile = server.defaultFile,
+                source = source,
+                rootDisplayName = displayName,
             )
             _previewReloadSignal.update { it + 1 }
         }.onFailure { err ->
@@ -1254,12 +1494,68 @@ class AxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopLocalServer() {
+        previewRequestSeq.incrementAndGet()
         server.stop()
         _serverState.value = PreviewServerState.Stopped
     }
 
     fun triggerPreviewReload() {
         _previewReloadSignal.update { it + 1 }
+    }
+
+    /** Returns recent files plus current file browser files for quick-open in Command Palette. */
+    fun getPaletteFiles(): List<FileBrowserEntry> {
+        val seen = LinkedHashMap<String, FileBrowserEntry>()
+        _fileBrowser.value.entries.filter { !it.isDirectory }.forEach { seen[it.path] = it }
+        _recents.value.forEach { r ->
+            if (r.path !in seen) {
+                seen[r.path] = FileBrowserEntry(
+                    name = r.name,
+                    path = r.path,
+                    isDirectory = false,
+                    sizeBytes = r.sizeBytes,
+                    lastModified = r.lastModified,
+                    extension = r.extension,
+                    source = r.source,
+                )
+            }
+        }
+        return seen.values.take(40)
+    }
+
+    private fun isInsideDir(file: File, dir: File): Boolean {
+        val f = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val d = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+        return f == d || f.startsWith(d + File.separator)
+    }
+
+    private fun relativePathInside(file: File, dir: File): String {
+        val f = runCatching { file.canonicalFile }.getOrDefault(file)
+        val d = runCatching { dir.canonicalFile }.getOrDefault(dir)
+        return runCatching { f.relativeTo(d).path.replace('\\', '/') }.getOrDefault(file.name)
+    }
+
+    private fun resolveRootDisplayName(rootPath: String, source: FileSource): String {
+        if (source == FileSource.SAF) {
+            return runCatching { repo.getDisplayNameForUri(Uri.parse(rootPath)) }.getOrDefault("").ifBlank { "External Folder" }
+        }
+        val project = _projects.value.firstOrNull { it.rootPath == rootPath }
+        return project?.name ?: File(rootPath).name.ifBlank { "Workspace" }
+    }
+
+    private fun resolveSafRelativeEntry(treeRoot: String, docUriStr: String, fileName: String, displayName: String): String {
+        return runCatching {
+            val treeUri = Uri.parse(treeRoot)
+            val docUri = Uri.parse(docUriStr)
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docId = DocumentsContract.getDocumentId(docUri)
+            if (docId.startsWith(treeDocId)) {
+                val tail = docId.removePrefix(treeDocId).trimStart('/', ':')
+                if (tail.isNotEmpty()) return@runCatching tail.replace('\\', '/')
+            }
+            val htmls = SafTreePreviewResolver(getApplication(), treeUri, displayName).listHtmlFiles()
+            htmls.firstOrNull { it.endsWith("/$fileName", true) || it.equals(fileName, true) } ?: fileName
+        }.getOrDefault(fileName)
     }
 
     // ---- Snippets ----

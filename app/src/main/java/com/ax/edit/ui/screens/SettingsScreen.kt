@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -40,7 +41,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ax.edit.data.AnimationIntensity
 import com.ax.edit.data.LivePreviewMode
+import com.ax.edit.data.SyntaxTheme
 import com.ax.edit.ui.AxViewModel
 import com.ax.edit.ui.components.AxBadge
 import com.ax.edit.ui.components.AxConfirmDialog
@@ -108,12 +111,30 @@ fun SettingsScreen(
                                 )
                             }
                             HorizontalDivider(color = border)
+                            SettingLabelRow(s.syntaxTheme, if (s.code == "en") settings.syntaxTheme.labelEn else settings.syntaxTheme.labelId)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SyntaxTheme.entries.forEach { st ->
+                                    AxBadge(
+                                        text = if (s.code == "en") st.labelEn else st.labelId,
+                                        inverted = settings.syntaxTheme == st,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { vm.updateSettings { it.copy(syntaxTheme = st) } }
+                                            .testTag("syntax_theme_${st.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = border)
                             SettingLabelRow("${s.fontFamily}", settings.fontFamily)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("JetBrains Mono", "Monospace", "Sans Serif", "Serif").forEach { f ->
-                                    AxBadge(f, inverted = settings.fontFamily == f, modifier = Modifier.clickable {
-                                        vm.updateSettings { it.copy(fontFamily = f) }
-                                    })
+                                    AxBadge(
+                                        f,
+                                        inverted = settings.fontFamily == f,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { vm.updateSettings { it.copy(fontFamily = f) } },
+                                    )
                                 }
                             }
                             SettingSliderRow("${s.fontSize}: ${settings.fontSizeSp}sp", settings.fontSizeSp.toFloat(), 10f..24f) { v ->
@@ -121,6 +142,47 @@ fun SettingsScreen(
                             }
                             SettingSliderRow("${s.lineSpacing}: ${"%.1f".format(settings.lineSpacingMultiplier)}x", settings.lineSpacingMultiplier, 1.1f..2.0f) { v ->
                                 vm.updateSettings { it.copy(lineSpacingMultiplier = v) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Smooth Mode & Motion
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AxSectionHeader(s.smoothMode)
+                    AxPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingSwitchRow(s.smoothMode, settings.smoothModeEnabled) { c ->
+                                vm.updateSettings { it.copy(smoothModeEnabled = c) }
+                            }
+                            Text(
+                                text = s.smoothModeDesc,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            HorizontalDivider(color = border)
+                            SettingLabelRow(
+                                s.animationIntensity,
+                                if (s.code == "en") settings.animationIntensity.labelEn else settings.animationIntensity.labelId,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AnimationIntensity.entries.forEach { inten ->
+                                    AxBadge(
+                                        text = if (s.code == "en") inten.labelEn else inten.labelId,
+                                        inverted = settings.animationIntensity == inten,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = settings.smoothModeEnabled) {
+                                                vm.updateSettings { it.copy(animationIntensity = inten) }
+                                            }
+                                            .testTag("anim_intensity_${inten.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                            SettingSwitchRow(s.hapticFeedback, settings.hapticFeedback) { c ->
+                                vm.updateSettings { it.copy(hapticFeedback = c) }
                             }
                         }
                     }
@@ -180,9 +242,13 @@ fun SettingsScreen(
                             SettingLabelRow(s.defaultEncoding, settings.defaultEncoding)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("UTF-8", "ISO-8859-1", "US-ASCII", "UTF-16").forEach { enc ->
-                                    AxBadge(enc, inverted = settings.defaultEncoding == enc, modifier = Modifier.clickable {
-                                        vm.updateSettings { it.copy(defaultEncoding = enc) }
-                                    })
+                                    AxBadge(
+                                        enc,
+                                        inverted = settings.defaultEncoding == enc,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { vm.updateSettings { it.copy(defaultEncoding = enc) } },
+                                    )
                                 }
                             }
                             SettingSwitchRow(s.confirmBeforeDelete, settings.confirmBeforeDelete) { c ->
@@ -207,7 +273,9 @@ fun SettingsScreen(
                                     AxBadge(
                                         text = if (s.code == "en") m.labelEn else m.labelId,
                                         inverted = settings.previewMode == m,
-                                        modifier = Modifier.clickable { vm.updateSettings { it.copy(previewMode = m) } },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { vm.updateSettings { it.copy(previewMode = m) } },
                                     )
                                 }
                             }
@@ -230,15 +298,20 @@ fun SettingsScreen(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingLabelRow(s.language, if (settings.appLanguage == "en") "English" else "Bahasa Indonesia")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AxBadge("Bahasa Indonesia", inverted = settings.appLanguage == "id", modifier = Modifier.clickable {
-                                    vm.updateSettings { it.copy(appLanguage = "id") }
-                                })
-                                AxBadge("English", inverted = settings.appLanguage == "en", modifier = Modifier.clickable {
-                                    vm.updateSettings { it.copy(appLanguage = "en") }
-                                })
-                            }
-                            SettingSwitchRow(s.hapticFeedback, settings.hapticFeedback) { c ->
-                                vm.updateSettings { it.copy(hapticFeedback = c) }
+                                AxBadge(
+                                    "Bahasa Indonesia",
+                                    inverted = settings.appLanguage == "id",
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { vm.updateSettings { it.copy(appLanguage = "id") } },
+                                )
+                                AxBadge(
+                                    "English",
+                                    inverted = settings.appLanguage == "en",
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { vm.updateSettings { it.copy(appLanguage = "en") } },
+                                )
                             }
                             SettingSwitchRow(s.restoreSession, settings.restorePreviousSession) { c ->
                                 vm.updateSettings { it.copy(restorePreviousSession = c) }

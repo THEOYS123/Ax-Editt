@@ -8,6 +8,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -54,6 +61,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ax.edit.ui.AppStartGate
 import com.ax.edit.ui.AxViewModel
+import com.ax.edit.ui.components.CommandPaletteDialog
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.i18n.stringsForLanguage
 import com.ax.edit.ui.screens.DashboardScreen
@@ -68,6 +76,7 @@ import com.ax.edit.ui.screens.SettingsScreen
 import com.ax.edit.ui.screens.SnippetsScreen
 import com.ax.edit.ui.screens.WelcomeScreen
 import com.ax.edit.ui.theme.AxEditTheme
+import com.ax.edit.ui.theme.LocalAxMotion
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -95,7 +104,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AxEditTheme(darkTheme = settings.isDarkTheme) {
+            AxEditTheme(
+                darkTheme = settings.isDarkTheme,
+                syntaxTheme = settings.syntaxTheme,
+                smoothModeEnabled = settings.smoothModeEnabled,
+                animationIntensity = settings.animationIntensity,
+            ) {
                 CompositionLocalProvider(
                     LocalAxStrings provides stringsForLanguage(settings.appLanguage),
                 ) {
@@ -131,12 +145,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AxEditAppShell(vm: AxViewModel) {
     val s = LocalAxStrings.current
+    val motion = LocalAxMotion.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "dashboard"
 
     var pendingExportDirPath by remember { mutableStateOf<String?>(null) }
+    var showCommandPalette by remember { mutableStateOf(false) }
 
     val openFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openSafDocument(uri)
@@ -236,6 +252,26 @@ private fun AxEditAppShell(vm: AxViewModel) {
             NavHost(
                 navController = navController,
                 startDestination = "dashboard",
+                enterTransition = {
+                    if (!motion.active) EnterTransition.None
+                    else fadeIn(tween(motion.shortMs)) +
+                        slideInHorizontally(tween(motion.mediumMs)) { (it * motion.slideFraction).toInt() }
+                },
+                exitTransition = {
+                    if (!motion.active) ExitTransition.None
+                    else fadeOut(tween(motion.shortMs)) +
+                        slideOutHorizontally(tween(motion.mediumMs)) { -(it * motion.slideFraction * 0.5f).toInt() }
+                },
+                popEnterTransition = {
+                    if (!motion.active) EnterTransition.None
+                    else fadeIn(tween(motion.shortMs)) +
+                        slideInHorizontally(tween(motion.mediumMs)) { -(it * motion.slideFraction * 0.5f).toInt() }
+                },
+                popExitTransition = {
+                    if (!motion.active) ExitTransition.None
+                    else fadeOut(tween(motion.shortMs)) +
+                        slideOutHorizontally(tween(motion.mediumMs)) { (it * motion.slideFraction).toInt() }
+                },
             ) {
                 composable("dashboard") {
                     DashboardScreen(
@@ -249,6 +285,7 @@ private fun AxEditAppShell(vm: AxViewModel) {
                         onNavigate = { route ->
                             navController.navigate(route) { launchSingleTop = true }
                         },
+                        onOpenCommandPalette = { showCommandPalette = true },
                     )
                 }
                 composable("editor") {
@@ -257,6 +294,7 @@ private fun AxEditAppShell(vm: AxViewModel) {
                         onBack = { navController.popBackStack() },
                         onOpenPreview = { navController.navigate("preview") { launchSingleTop = true } },
                         onOpenSnippets = { navController.navigate("snippets") { launchSingleTop = true } },
+                        onOpenCommandPalette = { showCommandPalette = true },
                     )
                 }
                 composable("preview") {
@@ -325,5 +363,15 @@ private fun AxEditAppShell(vm: AxViewModel) {
                 }
             }
         }
+    }
+
+    if (showCommandPalette) {
+        CommandPaletteDialog(
+            vm = vm,
+            onNavigate = { route ->
+                navController.navigate(route) { launchSingleTop = true }
+            },
+            onDismiss = { showCommandPalette = false },
+        )
     }
 }

@@ -148,6 +148,15 @@ data class AxStrings(
     val noResults: String,
     val largeFileWarning: String,
     val previewLimitNote: String,
+    val smoothMode: String,
+    val smoothModeDesc: String,
+    val animationIntensity: String,
+    val syntaxTheme: String,
+    val commandPalette: String,
+    val outline: String,
+    val previewHtml: String,
+    val entryPoint: String,
+    val selectEntryPoint: String,
 )
 
 val IndonesianStrings = AxStrings(
@@ -294,6 +303,15 @@ val IndonesianStrings = AxStrings(
     noResults = "Tidak ada hasil yang cocok.",
     largeFileWarning = "Dokumen besar terdeteksi — fitur berat diminimalkan untuk performa.",
     previewLimitNote = "WebView hanya menjalankan HTML, CSS, dan JavaScript. Bahasa server/compiled (Python, PHP, Java, Kotlin, C/C++) dapat diedit tetapi tidak dieksekusi di dalam aplikasi.",
+    smoothMode = "Smooth Mode",
+    smoothModeDesc = "Transisi halaman, tab, menu, dialog, dan scroll lebih halus (otomatis patuh pada Reduce Motion Android).",
+    animationIntensity = "Intensitas Animasi",
+    syntaxTheme = "Tema Warna Syntax",
+    commandPalette = "Command Palette",
+    outline = "Struktur / Outline",
+    previewHtml = "Preview HTML",
+    entryPoint = "Entry Point",
+    selectEntryPoint = "Pilih Entry Point",
 )
 
 val EnglishStrings = AxStrings(
@@ -440,6 +458,15 @@ val EnglishStrings = AxStrings(
     noResults = "No matching results found.",
     largeFileWarning = "Large document detected — heavy styling minimized for performance.",
     previewLimitNote = "WebView renders HTML, CSS, and JavaScript only. Server/compiled languages (Python, PHP, Java, Kotlin, C/C++) can be edited but are not executed inside the app.",
+    smoothMode = "Smooth Mode",
+    smoothModeDesc = "Smoother screen, tab, menu, dialog, and scroll transitions (automatically respects Android Reduce Motion).",
+    animationIntensity = "Animation Intensity",
+    syntaxTheme = "Syntax Color Theme",
+    commandPalette = "Command Palette",
+    outline = "Outline / Symbols",
+    previewHtml = "Preview HTML",
+    entryPoint = "Entry Point",
+    selectEntryPoint = "Select Entry Point",
 )
 
 val LocalAxStrings = staticCompositionLocalOf { IndonesianStrings }

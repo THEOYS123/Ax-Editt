@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
@@ -350,6 +351,16 @@ fun FileManagerScreen(
                                     Icon(Icons.Outlined.MoreVert, contentDescription = "Options")
                                 }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    if (!entry.isDirectory && entry.extension.lowercase() in setOf("html", "htm")) {
+                                        DropdownMenuItem(
+                                            text = { Text(s.previewHtml) },
+                                            leadingIcon = { Icon(Icons.Outlined.Public, null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                vm.previewSpecificFile(entry)
+                                            },
+                                        )
+                                    }
                                     DropdownMenuItem(text = { Text("Select") }, onClick = { menuOpen = false; vm.toggleBrowserSelection(entry.path) })
                                     DropdownMenuItem(text = { Text(s.fileInfo) }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menuOpen = false; infoTarget = entry })
                                     DropdownMenuItem(text = { Text(s.rename) }, leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) }, onClick = { menuOpen = false; renameTarget = entry })

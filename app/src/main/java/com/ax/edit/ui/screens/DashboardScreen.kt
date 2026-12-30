@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
@@ -91,6 +92,7 @@ fun DashboardScreen(
     onOpenFilePicker: () -> Unit,
     onOpenFolderPicker: () -> Unit,
     onNavigate: (String) -> Unit,
+    onOpenCommandPalette: () -> Unit = {},
 ) {
     val s = LocalAxStrings.current
     val border = LocalAxColors.current.border
@@ -179,6 +181,12 @@ fun DashboardScreen(
                     }
                 }
                 Row {
+                    IconButton(
+                        onClick = onOpenCommandPalette,
+                        modifier = Modifier.testTag("dashboard_palette_btn"),
+                    ) {
+                        Icon(Icons.Outlined.Terminal, contentDescription = s.commandPalette)
+                    }
                     IconButton(
                         onClick = { onNavigate("search") },
                         modifier = Modifier.testTag("dashboard_search_btn"),

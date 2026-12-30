@@ -116,4 +116,85 @@ class AxEditRobolectricTest {
         vm.onWelcomeFinished()
         assertEquals(AppStartGate.Ready, vm.startGate.value)
     }
+
+    @Test
+    fun smoothModeAndSyntaxThemePersistInDataStore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = PreferencesStore(context)
+
+        store.update {
+            it.copy(
+                smoothModeEnabled = false,
+                animationIntensity = com.ax.edit.data.AnimationIntensity.SUBTLE,
+                syntaxTheme = com.ax.edit.data.SyntaxTheme.AX_SOFT,
+            )
+        }
+        val saved = store.settingsFlow.first()
+        assertFalse(saved.smoothModeEnabled)
+        assertEquals(com.ax.edit.data.AnimationIntensity.SUBTLE, saved.animationIntensity)
+        assertEquals(com.ax.edit.data.SyntaxTheme.AX_SOFT, saved.syntaxTheme)
+
+        val offMotion = com.ax.edit.ui.theme.AxMotionConfig.compute(
+            smoothModeEnabled = false,
+            intensity = com.ax.edit.data.AnimationIntensity.BALANCED,
+            animatorDurationScale = 1f,
+        )
+        assertFalse(offMotion.active)
+        assertEquals(0, offMotion.shortMs)
+
+        val reduceMotion = com.ax.edit.ui.theme.AxMotionConfig.compute(
+            smoothModeEnabled = true,
+            intensity = com.ax.edit.data.AnimationIntensity.BALANCED,
+            animatorDurationScale = 0f,
+        )
+        assertFalse(reduceMotion.active)
+        assertEquals(0, reduceMotion.mediumMs)
+
+        val subtleMotion = com.ax.edit.ui.theme.AxMotionConfig.compute(
+            smoothModeEnabled = true,
+            intensity = com.ax.edit.data.AnimationIntensity.SUBTLE,
+            animatorDurationScale = 1f,
+        )
+        assertTrue(subtleMotion.active)
+        assertTrue(subtleMotion.shortMs > 0)
+    }
+
+    @Test
+    fun codingToolbarKeysOutlineAndComposingGuardWork() {
+        val keys = com.ax.edit.engine.EditorOperations.codingToolbarKeys(CodeLanguage.JAVASCRIPT)
+        val required = listOf("{", "}", "[", "]", "(", ")", "<", ">", ";", ":", "=", "\"", "'", "/", "#", "!", "&", "|", "_", "-", "+")
+        required.forEach { sym ->
+            assertTrue("Missing coding toolbar key '$sym'", sym in keys)
+        }
+
+        val ktOutline = com.ax.edit.engine.EditorOperations.computeOutline(
+            "class Main {\n  fun run() {}\n}",
+            CodeLanguage.KOTLIN,
+        )
+        assertEquals(2, ktOutline.size)
+        assertEquals("Main", ktOutline[0].label)
+        assertEquals("run()", ktOutline[1].label)
+
+        val htmlOutline = com.ax.edit.engine.EditorOperations.computeOutline(
+            "<h1 id=\"hero\">Welcome</h1>\n<script>",
+            CodeLanguage.HTML,
+        )
+        assertTrue(htmlOutline.any { it.kind == "H1" })
+        assertTrue(htmlOutline.any { it.kind == "JS" })
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AxViewModel(app)
+        vm.createNewScratchTab("test.js", "")
+        val tabId = vm.activeTabId.value!!
+        // When composing is true, auto-bracket insertion must NOT mutate IME text
+        val (processed, _) = vm.onEditorTextChanged(
+            tabId = tabId,
+            newTextRaw = "(",
+            newCursorRaw = 1,
+            newSelEnd = 1,
+            isComposing = true,
+        )
+        assertEquals("(", processed)
+    }
 }
+

@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.ax.edit.data.AnimationIntensity
+import com.ax.edit.data.SyntaxTheme
 
 private val AxDarkColorScheme = darkColorScheme(
     primary = AxDarkTextPrimary,
@@ -98,14 +100,19 @@ val AxShapes = Shapes(
 @Composable
 fun AxEditTheme(
     darkTheme: Boolean = true,
+    syntaxTheme: SyntaxTheme = SyntaxTheme.AX_VIBRANT,
+    smoothModeEnabled: Boolean = true,
+    animationIntensity: AnimationIntensity = AnimationIntensity.BALANCED,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) AxDarkColorScheme else AxLightColorScheme
+    val syntax = syntaxColorsFor(darkTheme, syntaxTheme)
     val extraColors = if (darkTheme) {
-        AxExtraColors(true, AxDarkBorder, AxDarkDisabled, DarkSyntaxColors)
+        AxExtraColors(true, AxDarkBorder, AxDarkDisabled, syntax)
     } else {
-        AxExtraColors(false, AxLightBorder, AxLightDisabled, LightSyntaxColors)
+        AxExtraColors(false, AxLightBorder, AxLightDisabled, syntax)
     }
+    val motion = rememberAxMotionConfig(smoothModeEnabled, animationIntensity)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -119,7 +126,10 @@ fun AxEditTheme(
         }
     }
 
-    CompositionLocalProvider(LocalAxColors provides extraColors) {
+    CompositionLocalProvider(
+        LocalAxColors provides extraColors,
+        LocalAxMotion provides motion,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AxTypography,

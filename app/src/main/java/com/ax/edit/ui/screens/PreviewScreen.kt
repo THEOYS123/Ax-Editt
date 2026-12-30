@@ -11,6 +11,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,6 +82,7 @@ import com.ax.edit.ui.components.AxEmptyState
 import com.ax.edit.ui.components.AxTopBar
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.theme.LocalAxColors
+import com.ax.edit.ui.theme.LocalAxMotion
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -85,10 +92,13 @@ fun PreviewScreen(
 ) {
     val s = LocalAxStrings.current
     val border = LocalAxColors.current.border
+    val motion = LocalAxMotion.current
     val serverState by vm.serverState.collectAsState()
     val settings by vm.settings.collectAsState()
     val htmlFiles by vm.previewHtmlFiles.collectAsState()
     val projectRoot by vm.previewProjectRoot.collectAsState()
+    val previewSource by vm.previewSource.collectAsState()
+    val previewRootName by vm.previewRootName.collectAsState()
     val reloadSignal by vm.previewReloadSignal.collectAsState()
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -140,19 +150,23 @@ fun PreviewScreen(
     ) {
         if (!isFullscreen) {
             val subtitle = when (val st = serverState) {
-                is PreviewServerState.Running -> "${s.serverRunning} • Port ${st.port} • ${st.activeFile}"
+                is PreviewServerState.Running -> {
+                    val srcLabel = if (st.source.name == "SAF") "SAF" else "LOCAL"
+                    "${s.serverRunning} • $srcLabel • :${st.port} • ${st.activeFile}"
+                }
                 is PreviewServerState.Error -> "Error: ${st.message}"
                 PreviewServerState.Stopped -> s.serverStopped
             }
             AxTopBar(
-                title = "Localhost ${s.preview}",
+                title = previewRootName.ifBlank { "Localhost ${s.preview}" },
                 subtitle = subtitle,
                 onBack = onBack,
                 actions = {
                     val running = serverState is PreviewServerState.Running
                     IconButton(
                         onClick = {
-                            if (running) vm.stopLocalServer() else vm.preparePreviewForActiveTabOrProject(projectRoot)
+                            if (running) vm.stopLocalServer()
+                            else vm.preparePreviewForActiveTabOrProject(projectRoot, previewSource)
                         },
                         modifier = Modifier.testTag("preview_start_stop"),
                     ) {
@@ -217,19 +231,30 @@ fun PreviewScreen(
                 }
                 if (htmlFiles.isNotEmpty()) {
                     Box {
+                        val activeEntry = (serverState as? PreviewServerState.Running)?.activeFile
+                            ?.substringAfterLast('/')
+                            ?.takeIf { it.isNotBlank() } ?: "HTML"
                         AxBadge(
-                            text = "HTML ▾",
+                            text = "$activeEntry ▾",
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clickable { showFilePicker = true },
+                                .clickable { showFilePicker = true }
+                                .testTag("preview_entry_picker"),
                         )
                         DropdownMenu(expanded = showFilePicker, onDismissRequest = { showFilePicker = false }) {
                             htmlFiles.forEach { rel ->
+                                val isCurrent = (serverState as? PreviewServerState.Running)?.activeFile == rel
                                 DropdownMenuItem(
-                                    text = { Text(rel) },
+                                    text = {
+                                        Text(
+                                            text = if (isCurrent) "● $rel" else rel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     onClick = {
                                         showFilePicker = false
-                                        projectRoot?.let { vm.startLocalServer(it, rel) }
+                                        projectRoot?.let { vm.startLocalServer(it, rel, previewSource) }
                                     },
                                 )
                             }
@@ -261,7 +286,10 @@ fun PreviewScreen(
                 }) {
                     Icon(Icons.Outlined.Home, contentDescription = s.home)
                 }
-                IconButton(onClick = { vm.preparePreviewForActiveTabOrProject(projectRoot) }) {
+                IconButton(onClick = {
+                    val running = serverState as? PreviewServerState.Running
+                    vm.preparePreviewForActiveTabOrProject(projectRoot, previewSource, running?.activeFile)
+                }) {
                     Icon(Icons.Outlined.Sync, contentDescription = s.reloadProject)
                 }
                 IconButton(onClick = {
@@ -288,7 +316,11 @@ fun PreviewScreen(
             HorizontalDivider(color = border)
         }
 
-        if (isLoading) {
+        AnimatedVisibility(
+            visible = isLoading,
+            enter = fadeIn(tween(motion.shortMs)),
+            exit = fadeOut(tween(motion.shortMs)),
+        ) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.onBackground,
@@ -481,14 +513,18 @@ fun PreviewScreen(
             }
         }
 
-        if (!isFullscreen && showConsole) {
-            HorizontalDivider(color = border)
+        AnimatedVisibility(
+            visible = !isFullscreen && showConsole,
+            enter = expandVertically(tween(motion.shortMs)) + fadeIn(tween(motion.shortMs)),
+            exit = shrinkVertically(tween(motion.shortMs)) + fadeOut(tween(motion.shortMs)),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(120.dp)
+                    .height(132.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
+                HorizontalDivider(color = border)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

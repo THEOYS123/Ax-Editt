@@ -31,6 +31,7 @@ class PreferencesStore(private val context: Context) {
         val WORD_WRAP = booleanPreferencesKey("word_wrap")
         val LINE_NUMBERS = booleanPreferencesKey("line_numbers")
         val SYNTAX_HIGHLIGHT = booleanPreferencesKey("syntax_highlight")
+        val SYNTAX_THEME = stringPreferencesKey("syntax_theme")
         val SHOW_WHITESPACES = booleanPreferencesKey("show_whitespaces")
         val SHOW_LINE_ENDINGS = booleanPreferencesKey("show_line_endings")
         val SHOW_MINIMAP = booleanPreferencesKey("show_minimap")
@@ -42,6 +43,8 @@ class PreferencesStore(private val context: Context) {
         val PREVIEW_ENABLE_JS = booleanPreferencesKey("preview_enable_js")
         val PREVIEW_DEFAULT_FILE = stringPreferencesKey("preview_default_file")
         val PREVIEW_FULLSCREEN_DEFAULT = booleanPreferencesKey("preview_fullscreen_default")
+        val SMOOTH_MODE = booleanPreferencesKey("smooth_mode_enabled")
+        val ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val RESTORE_SESSION = booleanPreferencesKey("restore_session")
         val STARTUP_SCREEN = stringPreferencesKey("startup_screen")
@@ -66,6 +69,7 @@ class PreferencesStore(private val context: Context) {
             wordWrapEnabled = prefs[Keys.WORD_WRAP] ?: false,
             lineNumbersEnabled = prefs[Keys.LINE_NUMBERS] ?: true,
             syntaxHighlightEnabled = prefs[Keys.SYNTAX_HIGHLIGHT] ?: true,
+            syntaxTheme = SyntaxTheme.entries.firstOrNull { it.name == prefs[Keys.SYNTAX_THEME] } ?: SyntaxTheme.AX_VIBRANT,
             showWhitespaces = prefs[Keys.SHOW_WHITESPACES] ?: false,
             showLineEndings = prefs[Keys.SHOW_LINE_ENDINGS] ?: false,
             showMinimap = prefs[Keys.SHOW_MINIMAP] ?: false,
@@ -77,6 +81,8 @@ class PreferencesStore(private val context: Context) {
             previewEnableJs = prefs[Keys.PREVIEW_ENABLE_JS] ?: true,
             previewDefaultFile = prefs[Keys.PREVIEW_DEFAULT_FILE] ?: "index.html",
             previewFullscreenDefault = prefs[Keys.PREVIEW_FULLSCREEN_DEFAULT] ?: false,
+            smoothModeEnabled = prefs[Keys.SMOOTH_MODE] ?: true,
+            animationIntensity = AnimationIntensity.entries.firstOrNull { it.name == prefs[Keys.ANIMATION_INTENSITY] } ?: AnimationIntensity.BALANCED,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             restorePreviousSession = prefs[Keys.RESTORE_SESSION] ?: true,
             startupScreen = prefs[Keys.STARTUP_SCREEN] ?: "dashboard",
@@ -104,6 +110,7 @@ class PreferencesStore(private val context: Context) {
                 wordWrapEnabled = prefs[Keys.WORD_WRAP] ?: false,
                 lineNumbersEnabled = prefs[Keys.LINE_NUMBERS] ?: true,
                 syntaxHighlightEnabled = prefs[Keys.SYNTAX_HIGHLIGHT] ?: true,
+                syntaxTheme = SyntaxTheme.entries.firstOrNull { it.name == prefs[Keys.SYNTAX_THEME] } ?: SyntaxTheme.AX_VIBRANT,
                 showWhitespaces = prefs[Keys.SHOW_WHITESPACES] ?: false,
                 showLineEndings = prefs[Keys.SHOW_LINE_ENDINGS] ?: false,
                 showMinimap = prefs[Keys.SHOW_MINIMAP] ?: false,
@@ -117,6 +124,8 @@ class PreferencesStore(private val context: Context) {
                 previewEnableJs = prefs[Keys.PREVIEW_ENABLE_JS] ?: true,
                 previewDefaultFile = prefs[Keys.PREVIEW_DEFAULT_FILE] ?: "index.html",
                 previewFullscreenDefault = prefs[Keys.PREVIEW_FULLSCREEN_DEFAULT] ?: false,
+                smoothModeEnabled = prefs[Keys.SMOOTH_MODE] ?: true,
+                animationIntensity = AnimationIntensity.entries.firstOrNull { it.name == prefs[Keys.ANIMATION_INTENSITY] } ?: AnimationIntensity.BALANCED,
                 hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
                 restorePreviousSession = prefs[Keys.RESTORE_SESSION] ?: true,
                 startupScreen = prefs[Keys.STARTUP_SCREEN] ?: "dashboard",
@@ -136,6 +145,7 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.WORD_WRAP] = next.wordWrapEnabled
             prefs[Keys.LINE_NUMBERS] = next.lineNumbersEnabled
             prefs[Keys.SYNTAX_HIGHLIGHT] = next.syntaxHighlightEnabled
+            prefs[Keys.SYNTAX_THEME] = next.syntaxTheme.name
             prefs[Keys.SHOW_WHITESPACES] = next.showWhitespaces
             prefs[Keys.SHOW_LINE_ENDINGS] = next.showLineEndings
             prefs[Keys.SHOW_MINIMAP] = next.showMinimap
@@ -147,6 +157,8 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.PREVIEW_ENABLE_JS] = next.previewEnableJs
             prefs[Keys.PREVIEW_DEFAULT_FILE] = next.previewDefaultFile
             prefs[Keys.PREVIEW_FULLSCREEN_DEFAULT] = next.previewFullscreenDefault
+            prefs[Keys.SMOOTH_MODE] = next.smoothModeEnabled
+            prefs[Keys.ANIMATION_INTENSITY] = next.animationIntensity.name
             prefs[Keys.HAPTIC_FEEDBACK] = next.hapticFeedback
             prefs[Keys.RESTORE_SESSION] = next.restorePreviousSession
             prefs[Keys.STARTUP_SCREEN] = next.startupScreen

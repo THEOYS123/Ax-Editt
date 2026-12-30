@@ -149,6 +149,17 @@ enum class LivePreviewMode(val labelId: String, val labelEn: String) {
     ON_SAVE("Saat Simpan", "After Save"),
 }
 
+enum class AnimationIntensity(val labelId: String, val labelEn: String) {
+    SUBTLE("Halus", "Subtle"),
+    BALANCED("Seimbang", "Balanced"),
+}
+
+enum class SyntaxTheme(val labelId: String, val labelEn: String) {
+    AX_VIBRANT("Vibrant", "Vibrant"),
+    AX_SOFT("Soft", "Soft"),
+    AX_MONOCHROME("Monokrom", "Monochrome"),
+}
+
 data class AxSettings(
     val hasSeenWelcome: Boolean = false,
     val isDarkTheme: Boolean = true,
@@ -164,6 +175,7 @@ data class AxSettings(
     val wordWrapEnabled: Boolean = false,
     val lineNumbersEnabled: Boolean = true,
     val syntaxHighlightEnabled: Boolean = true,
+    val syntaxTheme: SyntaxTheme = SyntaxTheme.AX_VIBRANT,
     val showWhitespaces: Boolean = false,
     val showLineEndings: Boolean = false,
     val showMinimap: Boolean = false,
@@ -175,6 +187,8 @@ data class AxSettings(
     val previewEnableJs: Boolean = true,
     val previewDefaultFile: String = "index.html",
     val previewFullscreenDefault: Boolean = false,
+    val smoothModeEnabled: Boolean = true,
+    val animationIntensity: AnimationIntensity = AnimationIntensity.BALANCED,
     val hapticFeedback: Boolean = true,
     val restorePreviousSession: Boolean = true,
     val startupScreen: String = "dashboard", // "dashboard" or "editor"
@@ -195,6 +209,8 @@ sealed class PreviewServerState {
         val port: Int,
         val rootPath: String,
         val activeFile: String,
+        val source: FileSource = FileSource.INTERNAL,
+        val rootDisplayName: String = "",
     ) : PreviewServerState()
     data class Error(val message: String) : PreviewServerState()
 }

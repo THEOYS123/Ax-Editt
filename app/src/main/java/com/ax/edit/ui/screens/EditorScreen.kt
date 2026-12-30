@@ -2,6 +2,12 @@ package com.ax.edit.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +48,9 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Toc
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +111,7 @@ import com.ax.edit.ui.components.AxEmptyState
 import com.ax.edit.ui.components.AxTextInputDialog
 import com.ax.edit.ui.i18n.LocalAxStrings
 import com.ax.edit.ui.theme.LocalAxColors
+import com.ax.edit.ui.theme.LocalAxMotion
 import com.ax.edit.ui.theme.editorFontFamilyByName
 import kotlinx.coroutines.launch
 
@@ -110,9 +121,11 @@ fun EditorScreen(
     onBack: () -> Unit,
     onOpenPreview: () -> Unit,
     onOpenSnippets: () -> Unit,
+    onOpenCommandPalette: () -> Unit = {},
 ) {
     val s = LocalAxStrings.current
     val extra = LocalAxColors.current
+    val motion = LocalAxMotion.current
     val border = extra.border
     val haptics = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -140,6 +153,7 @@ fun EditorScreen(
     var showOverflow by remember { mutableStateOf(false) }
     var showEncodingMenu by remember { mutableStateOf(false) }
     var showGoToLine by remember { mutableStateOf(false) }
+    var showOutline by remember { mutableStateOf(false) }
     var showNewTabDialog by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var pendingCloseTab by remember { mutableStateOf<EditorTab?>(null) }
@@ -220,8 +234,10 @@ fun EditorScreen(
                             Icon(Icons.Outlined.MoreVert, contentDescription = "Menu")
                         }
                         DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            DropdownMenuItem(text = { Text(s.commandPalette) }, onClick = { showOverflow = false; onOpenCommandPalette() })
                             DropdownMenuItem(text = { Text(s.newFile) }, onClick = { showOverflow = false; showNewTabDialog = true })
                             if (tab != null) {
+                                DropdownMenuItem(text = { Text(s.outline) }, onClick = { showOverflow = false; showOutline = true })
                                 DropdownMenuItem(text = { Text(s.saveAs) }, onClick = { showOverflow = false; showSaveAsDialog = true })
                                 DropdownMenuItem(text = { Text("Copy") }, onClick = { showOverflow = false; vm.copySelectionOrLine() })
                                 DropdownMenuItem(text = { Text("Cut") }, onClick = { showOverflow = false; vm.cutSelectionOrLine() })
@@ -312,10 +328,15 @@ fun EditorScreen(
             ) {
                 tabs.forEach { t ->
                     val isActive = t.id == tab?.id
+                    val tabBg by animateColorAsState(
+                        targetValue = if (isActive) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+                        animationSpec = tween(motion.shortMs),
+                        label = "tab_bg",
+                    )
                     Box(
                         modifier = Modifier
                             .height(48.dp)
-                            .background(if (isActive) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface)
+                            .background(tabBg)
                             .clickable { vm.selectTab(t.id) },
                     ) {
                         Row(
@@ -461,16 +482,32 @@ fun EditorScreen(
                     Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = s.redo, modifier = Modifier.size(20.dp))
                 }
                 IconButton(
+                    onClick = { showOutline = true },
+                    modifier = Modifier.testTag("editor_outline_btn"),
+                ) {
+                    Icon(Icons.Outlined.Toc, contentDescription = s.outline, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
                     onClick = { showFindBar = !showFindBar },
                     modifier = Modifier.testTag("editor_find_toggle"),
                 ) {
                     Icon(Icons.Outlined.FindReplace, contentDescription = s.find, modifier = Modifier.size(20.dp))
                 }
+                IconButton(
+                    onClick = onOpenCommandPalette,
+                    modifier = Modifier.testTag("editor_palette_btn"),
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = s.commandPalette, modifier = Modifier.size(19.dp))
+                }
             }
             HorizontalDivider(color = border)
 
             // Responsive Find & Replace Panel
-            AnimatedVisibility(visible = showFindBar) {
+            AnimatedVisibility(
+                visible = showFindBar,
+                enter = expandVertically(tween(motion.shortMs)) + fadeIn(tween(motion.shortMs)),
+                exit = shrinkVertically(tween(motion.shortMs)) + fadeOut(tween(motion.shortMs)),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1028,6 +1065,67 @@ fun EditorScreen(
                 }
             },
             onDismiss = { showGoToLine = false },
+        )
+    }
+
+    if (showOutline && tab != null) {
+        val outlineItems = remember(tab.content, tab.activeLanguage) {
+            EditorOperations.computeOutline(tab.content, tab.activeLanguage)
+        }
+        AlertDialog(
+            onDismissRequest = { showOutline = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("${s.outline} — ${tab.activeLanguage.displayName}") },
+            text = {
+                if (outlineItems.isEmpty()) {
+                    Text(
+                        "Tidak ada simbol/heading terdeteksi di dokumen ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        outlineItems.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        showOutline = false
+                                        vm.goToLine(item.line)
+                                        focusRequester.requestFocus()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AxBadge(text = item.kind)
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "L${item.line}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOutline = false }) { Text(s.close) }
+            },
         )
     }
 
